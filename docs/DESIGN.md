@@ -203,6 +203,6 @@ Left out because they clash with one of the four goals:
 What 0.1.0 is honest about:
 
 - Building a program needs the Rust compiler, and a first run takes about half a second or more.
-- The debugger and the IDE are tested on Windows most. The compiler itself has nothing special for it.
+- The compiler is tested on Windows, Linux and macOS, but the IDE has mostly been used on Windows.
 - Libraries whose functions depend on Rust's type parameters or macros (`serde`, `tokio`) need a few
   lines of Rust by hand.
