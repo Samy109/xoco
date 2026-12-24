@@ -1,0 +1,119 @@
+// functions that share a name
+class Pen1(color: String) { fun draw(n: Int): String = "$color int $n"
+ fun draw(s: String): String = "$color text $s"
+ fun both(): String = draw(1) + draw("z") }
+fun area1(r: Float): Float = r * r * 3.0
+fun area1(w: Float, h: Float): Float = w * h
+fun area1(name: String): String = "area of $name"
+fun area1(xs: List<Int>): Int = xs.sum()
+fun part1() { println(area1(2.0), area1(2.0, 3.0), area1("x"), area1([1, 2]), area1(2))
+ println(Pen1("b").draw(1), Pen1("b").draw("s"), Pen1("b").both()) }
+
+// overloads and inheritance
+class Animal2 { fun speak(): String = "..."
+ fun speak(n: Int): String = "...".repeat(n)
+ fun eat(food: String): String = "eats $food" }
+class Dog2 : Animal2() { override fun speak(n: Int): String = "woof".repeat(n) + super.speak()
+ fun eat(count: Int): String = "eats $count bones" }
+interface Shape2 { fun scale(by: Int): Int
+ fun scale(by: String): Int }
+class Sq2(n: Int) : Shape2 { fun scale(by: String): Int = by.size * n
+ fun scale(by: Int): Int = by * n }
+fun part2() { val a: Animal2 = Dog2()
+ println(a.speak(), a.speak(2), a.eat("x"), Dog2().eat(3), Dog2().eat("y"))
+ val s: Shape2 = Sq2(3)
+ println(s.scale(2), s.scale("abcd")) }
+
+// more than one constructor
+class Point3(x: Int, y: Int) { constructor(both: Int) : this(both, both)
+ constructor(text: String) : this(text.size) }
+class Box3<T>(item: T, label: String) { constructor(item: T) : this(item, "none") }
+class Temp3 private(c: Float) { static fun celsius(c: Float): Temp3 = Temp3(c)
+ static fun fahrenheit(f: Float): Temp3 = Temp3((f - 32.0) / 1.8) }
+fun part3() { println(Point3(1, 2), Point3(3), Point3("four"))
+ println(Box3(5), Box3("a", "b"))
+ println(Temp3.celsius(3.0), Temp3.fahrenheit(212.0)) }
+
+// any number of arguments
+fun total4(xs: Int...): Int = xs.sum()
+fun join4(sep: String, parts: String...): String = parts.joinToString(sep)
+fun <T> count4(xs: T...): Int = xs.size
+class Team4(name: String, players: String...)
+class Item4(n: Int)
+fun show4(items: Item4...) { for (i in items) print("${i.n} ")
+ println() }
+fun keep4(own items: Item4...): List<Item4> = items
+fun part4() { println(total4(), total4(1), total4(1, 2, 3), total4([4, 5]), join4("-", "a", "b"), join4("+"))
+ println(count4(1, 2), count4("a"), count4([1, 2, 3]), Team4("x", "a", "b"), Team4("y"))
+ val a = Item4(1)
+ show4(a, Item4(2))
+ show4(a)
+ val all = [Item4(7), Item4(8)]
+ show4(all)
+ println(a.n, keep4(own a, Item4(3)).size) }
+
+// manymeth
+interface Log5 { fun log(parts: String...) }
+class L5 : Log5 { fun log(parts: String...) { println(parts.size, parts) } }
+class M5 { fun add(first: Int, rest: Int...): Int = first + rest.sum()
+ static fun of(xs: String...): Int = xs.size }
+fun part5() { val l: Log5 = L5()
+ l.log("a", "b")
+ l.log()
+ println(M5().add(1), M5().add(1, 2, 3), M5.of("a", "b")) 
+ fun inner(xs: Int...): Int = xs.max() ?: 0
+ println(inner(3, 9, 2)) }
+
+// infix
+infix fun Int.plus2(o: Int): Int = this * 10 + o
+class V6(x: Int) { infix fun dot(o: V6): Int = x * o.x }
+fun part6() { println(1 plus2 2 plus2 3, V6(2) dot V6(5), 1 plus2 1 + 1 == 12) }
+
+// a lambda as an interface
+interface R7 { fun run(x: Int): Int
+ fun twice(x: Int): Int = run(run(x)) }
+interface Act7 { fun go7() }
+interface Conv7<A, B> { fun conv(a: A): B }
+fun go7(r: R7): Int = r.run(3)
+class Btn7(name: String, onClick: Act7)
+fun <T> app7(c: Conv7<T, String>, x: T): String = c.conv(x)
+fun part7() { println(go7({ it * 2 }), go7 { x -> x + 1 })
+ val k = 10
+ val r: R7 = { it + k }
+ println(r.twice(1))
+ val b = Btn7("ok", { println("clicked $k") })
+ b.onClick.go7()
+ val c: Conv7<Int, String> = { "n$it" }
+ println(c.conv(4), app7<Int>({ "z$it" }, 5))
+ val all: List<R7> = [r.clone(), { it * it }]
+ println(all.map { it.run(7) })
+ println(r is R2x7) }
+class R2x7 : R7 { fun run(x: Int): Int = 0 }
+
+// ops
+class V8(x: Int, y: Int) { fun plus(o: V8): V8 = V8(x + o.x, y + o.y)
+ fun minus(o: V8): V8 = V8(x - o.x, y - o.y)
+ fun times(k: Int): V8 = V8(x * k, y * k)
+ fun times(o: V8): Int = x * o.x + y * o.y }
+fun part8() { var v = V8(1, 2) + V8(3, 4)
+ v += V8(1, 1)
+ println(v, v * 2, v * v, v - V8(1, 1)) }
+
+fun main() {
+    println("-- functions that share a name")
+    part1()
+    println("-- overloads and inheritance")
+    part2()
+    println("-- more than one constructor")
+    part3()
+    println("-- any number of arguments")
+    part4()
+    println("-- manymeth")
+    part5()
+    println("-- infix")
+    part6()
+    println("-- a lambda as an interface")
+    part7()
+    println("-- ops")
+    part8()
+}

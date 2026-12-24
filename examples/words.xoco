@@ -1,0 +1,23 @@
+// The most common words in a text. Pass a file name, or use the built-in poem.
+val poem = """
+    the cat and the dog
+    and the bird sat by the door
+    """
+
+fun countWords(text: String): Map<String, Int> {
+    var counts: Map<String, Int> = [:]
+    for (word in text.lowercase().replace("\n", " ").split(" ")) {
+        if (word.isNotEmpty()) counts[word] = (counts[word] ?: 0) + 1
+    }
+    return counts
+}
+
+fun main() {
+    val file = args().first()
+    val text = if (file == null) poem else try { readFile(file) } catch (e) {
+        println("Cannot read it: $e")
+        return
+    }
+    val ranked = countWords(text).toList().sortedByDescending { (_, n) -> n }
+    for ((word, n) in ranked.take(3)) println("${word.padEnd(5)} ${"*".repeat(n)}")
+}

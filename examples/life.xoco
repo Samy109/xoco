@@ -1,0 +1,32 @@
+// Conway's Game of Life.
+class World(width: Int, height: Int) {
+    private var alive: Set<(Int, Int)> = []
+
+    mut fun add(x: Int, y: Int) { alive.add((x, y)) }
+
+    fun neighbours(x: Int, y: Int): Int =
+        [1 for dx in -1..1 for dy in -1..1 if (dx, dy) != (0, 0) && (x + dx, y + dy) in alive].size
+
+    mut fun step() {
+        var next: Set<(Int, Int)> = []
+        for (y in 0..<height) for (x in 0..<width) {
+            val n = neighbours(x, y)
+            if (n == 3 || n == 2 && (x, y) in alive) next.add((x, y))
+        }
+        alive = next
+    }
+
+    fun draw() {
+        for (y in 0..<height) println([if ((x, y) in alive) "#" else "." for x in 0..<width].joinToString(""))
+        println()
+    }
+}
+
+fun main() {
+    var world = World(6, 5)
+    for ((x, y) in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)]) world.add(x, y)
+    repeat(3) {
+        world.draw()
+        world.step()
+    }
+}

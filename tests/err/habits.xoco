@@ -1,0 +1,61 @@
+//# syntax ~ val x
+let x = 5
+print(x)
+//# syntax ~ val name: String
+String name = "Bob";
+//# syntax ~ val n: Int
+int n = 5;
+//# syntax ~ start with `fun`
+def add(a, b):
+    return a + b
+//# syntax ~ class Dog : Animal
+class Dog extends Animal { }
+//# syntax ~ there is no `new`
+class Dog(age: Int)
+fun main() { val d = new Dog(1) }
+//# syntax ~ &&
+val a = 1
+if (a > 0 and a < 3) println(a)
+//# syntax ~ if (...)
+val a = 1
+if a > 0 { println(a) }
+//# syntax ~ else if
+val a = 1
+if (a > 0) { println(a) } elif (a < 0) { println(2) }
+//# syntax ~ parentheses
+print "hello"
+//# unknown-name ~ println
+System.out.println("hello")
+//# unknown-name ~ println
+console.log("hello")
+//# unknown-name ~ .size
+println(len([1]))
+//# unknown-name ~ `true`
+println(True)
+//# unknown-type ~ Int
+fun f(x: int) { println(x) }
+fun main() { f(1) }
+//# unknown-name ~ total
+val total = 3
+println(totl)
+//# unknown-method ~ size
+println([1].length())
+//# fine
+var names = ["x"]
+names += "z"
+println(names)
+//# fine
+var i = 5
+i++
+i--
+println(i - -1)
+val m = ["a": 1]
+println(m.get("a"))
+println([1, 2].get(7) ?: 0)
+//# argument-count
+fun go() { println(1) }
+fun main() { go() { 2 } }
+//# syntax ~ fun main
+main() {
+    println(1)
+}

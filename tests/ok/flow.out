@@ -1,0 +1,84 @@
+-- finally
+done 1
+caught big 5
+done 5
+1 -1
+clean 1
+one
+clean 2
+x2
+clean 3
+outer Bad1(why="big 3")
+end
+v
+7
+1 1
+f 1 1
+f 1 2
+2 1
+f 2 1
+f 2 2
+f 3 1
+a
+b
+-- several catch blocks
+* * * ok 2 bad big worse 2
+W2
+B
+-- loops
+0 1 3 4 
+1
+00 01 10 11 20 21 
+4 big 44
+d 1
+-- try (...) closes what it made
+using a
+close a
+5
+using b
+close b
+failed 3
+0
+xy
+close y
+close x
+-- finally that leaves by itself
+2 9
+-- shadow
+1 in
+5
+-- val
+fin
+[2]
+[1]
+[2]
+["e0", "f0", "f1", "f2"]
+-- finally in lambdas and loops
+1
+fin 1
+e 2
+fin 2
+3
+fin 3
+g
+g
+-1 4
+[1, 2, 3, 1, 3]
+-- errors on their way through finally
+closing
+round
+closing
+round
+from 1
+-- errors behind an interface
+f
+no b
+f
+no x
+f
+net 7
+f
+file x
+-- errors with a parent class
+Big11(why="b", n=3) b
+oops b

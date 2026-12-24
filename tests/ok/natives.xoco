@@ -1,0 +1,18 @@
+import counting
+
+fun show(c: Counter, by: Int) {
+    try { c.add(by); println("now ${c.total()}") } catch (e) {
+        when (e) { TooBig(l) -> println("over $l"); Odd -> println("odd") }
+    }
+}
+
+fun main() {
+    val c = Counter(10)
+    show(c, 5); show(c, 6); show(c, 990)
+    val tasks = [spawn { for (_ in 1..100) { try { c.add(2) } catch (e) { } } } for _ in 1..4]
+    for (t in tasks) t.wait()
+    println(c.total())
+    println(stats([1.5, 2.0], ["b": 2, "a": 1]))
+    println(c.finish())
+    println(small(200))
+}

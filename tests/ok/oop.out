@@ -1,0 +1,16 @@
+Point(x=0, y=0) [2, 3, 5] 3 5
+10 5
+Bo: woof!
+hi Bo
+ZZ: woofZ: woof!
+Bo: woof / hi Bo
+cat4: meow / hi cat4
+a dog
+2
+["sit"]
+Kennel(size=Medium)
+Savings(balance=109, rate=10) false true
+[v0.9, v1.2, v1.5] v1.5 true
+[Large, Medium, Small]
+true
+["strip of 2.0", "square of 9.0"]

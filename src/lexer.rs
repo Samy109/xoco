@@ -1,0 +1,346 @@
+//! Text -> tokens. Newlines are kept as a flag on the following token.
+use crate::diag::{Diag, Span};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tok {
+    Ident(String),
+    Kw(&'static str),
+    Sym(&'static str),
+    Int(i64),
+    Float(f64),
+    Str(Vec<StrPart>),
+    Char(char),
+    /// `@Deprecated`
+    Note(String),
+    Eof,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StrPart {
+    Lit(String),
+    Code(Vec<Token>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+    pub nl: bool,
+}
+
+const KEYWORDS: &[&str] = &[
+    "fun", "val", "var", "class", "enum", "interface", "if", "else", "when", "for", "while", "in", "return", "break",
+    "continue", "true", "false", "null", "this", "throw", "throws", "try", "catch", "mut", "own", "static", "private",
+    "import", "is",
+];
+
+const SYMBOLS: &[&str] = &[
+    "..<", "?.", "?:", "!!", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<", "++", "--", "(",
+    ")", "[", "]", "{", "}", ",", ":", ";", ".", "+", "-", "*", "/", "%", "=", "<", ">", "!", "?", "&", "|", "^",
+];
+
+pub struct Lexer<'a> {
+    src: &'a str,
+    pos: usize,
+    file: u16,
+    /// Compiler-made source may use names starting with `$`.
+    internal: bool,
+}
+
+type Res<T> = Result<T, Diag>;
+
+pub fn lex(src: &str, file: u16) -> Res<Vec<Token>> {
+    let mut lx = Lexer { src, pos: 0, file, internal: false };
+    if src.starts_with('\u{feff}') {
+        lx.pos = 3;
+    }
+    lx.run(false)
+}
+
+/// Lex the built-in declarations.
+pub fn lex_prelude(src: &str) -> Vec<Token> {
+    Lexer { src, pos: 0, file: 0, internal: true }.run(false).expect("prelude lexes")
+}
+
+/// Lex compiler-made source, pinning every token to one place in the user's file.
+pub fn lex_internal(src: &str, at: Span) -> Vec<Token> {
+    let mut toks = Lexer { src, pos: 0, file: at.file, internal: true }.run(false).expect("internal template");
+    for t in &mut toks {
+        t.span = at;
+    }
+    toks
+}
+
+impl Lexer<'_> {
+    fn peek(&self) -> Option<char> {
+        self.src[self.pos..].chars().next()
+    }
+    fn at(&self, s: &str) -> bool {
+        self.src[self.pos..].starts_with(s)
+    }
+    fn span(&self, lo: usize) -> Span {
+        Span { file: self.file, lo: lo as u32, hi: self.pos as u32 }
+    }
+    fn take_while(&mut self, f: impl Fn(char) -> bool) -> &str {
+        let lo = self.pos;
+        while self.peek().is_some_and(&f) {
+            self.pos += self.peek().unwrap().len_utf8();
+        }
+        &self.src[lo..self.pos]
+    }
+
+    /// Lex to the end, or (inside `${`) to the matching `}`.
+    fn run(&mut self, nested: bool) -> Res<Vec<Token>> {
+        let mut out: Vec<Token> = vec![];
+        let mut nl = false;
+        let mut depth = 0;
+        loop {
+            let lo = self.pos;
+            let Some(c) = self.peek() else {
+                if nested {
+                    return Err(Diag::error("syntax", self.span(lo), "`${` is never closed"));
+                }
+                out.push(Token { tok: Tok::Eof, span: self.span(lo), nl: true });
+                return Ok(out);
+            };
+            if c == '\n' {
+                nl = true;
+                self.pos += 1;
+                continue;
+            }
+            if c.is_whitespace() {
+                self.pos += c.len_utf8();
+                continue;
+            }
+            if self.at("//") {
+                self.take_while(|c| c != '\n');
+                continue;
+            }
+            if self.at("/*") {
+                match self.src[self.pos..].find("*/") {
+                    Some(n) => {
+                        nl |= self.src[self.pos..self.pos + n].contains('\n');
+                        self.pos += n + 2;
+                    }
+                    None => {
+                        self.pos += 2;
+                        return Err(Diag::error("syntax", self.span(lo), "this comment is never closed").help("add `*/`"));
+                    }
+                }
+                continue;
+            }
+            let tok = if c.is_ascii_digit() {
+                let after_dot = matches!(out.last(), Some(Token { tok: Tok::Sym("." | "?."), .. }));
+                self.number(after_dot)?
+            } else if c.is_alphabetic() || c == '_' || (self.internal && c == '$') {
+                let w = self.take_while(|c| c.is_alphanumeric() || c == '_' || c == '$');
+                match KEYWORDS.iter().find(|k| **k == w) {
+                    Some(k) => Tok::Kw(k),
+                    None => Tok::Ident(w.to_string()),
+                }
+            } else if c == '"' {
+                self.string()?
+            } else if c == '\'' {
+                self.pos += 1;
+                let ch = match self.peek() {
+                    Some('\\') => self.escape()?,
+                    Some(ch) if ch != '\'' && ch != '\n' => {
+                        self.pos += ch.len_utf8();
+                        ch
+                    }
+                    _ => return Err(Diag::error("syntax", self.span(lo), "empty character literal")),
+                };
+                if self.peek() != Some('\'') {
+                    return Err(Diag::error("syntax", self.span(lo), "a character literal holds exactly one character")
+                        .help("use double quotes for a String"));
+                }
+                self.pos += 1;
+                Tok::Char(ch)
+            } else {
+                let Some(s) = SYMBOLS.iter().find(|s| self.at(s)) else {
+                    self.pos += c.len_utf8();
+                    if c == '@' && self.peek().is_some_and(|c| c.is_alphabetic()) {
+                        while let Some(c) = self.peek().filter(|c| c.is_alphanumeric() || *c == '_') {
+                            self.pos += c.len_utf8();
+                        }
+                        let word = &self.src[lo + 1..self.pos];
+                        let tok = if word == "Override" { Tok::Ident("override".into()) } else { Tok::Note(word.to_string()) };
+                        out.push(Token { tok, span: self.span(lo), nl });
+                        nl = false;
+                        continue;
+                    }
+                    let d = Diag::error("syntax", self.span(lo), format!("unexpected character `{c}`"));
+                    return Err(match c {
+                        '@' => d.help("to leave an outer loop, name it as in Java: `rows: for (...) { ... }` and `break rows`"),
+                        '#' => d.help("comments start with `//`"),
+                        ';' | '`' | '\\' => d.help("leave it out"),
+                        _ => d,
+                    });
+                };
+                if nested && *s == "}" && depth == 0 {
+                    out.push(Token { tok: Tok::Eof, span: self.span(lo), nl: true });
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                match *s {
+                    "{" => depth += 1,
+                    "}" => depth -= 1,
+                    _ => {}
+                }
+                self.pos += s.len();
+                Tok::Sym(s)
+            };
+            out.push(Token { tok, span: self.span(lo), nl });
+            nl = false;
+        }
+    }
+
+    fn number(&mut self, digits_only: bool) -> Res<Tok> {
+        let lo = self.pos;
+        if digits_only {
+            let t = self.take_while(|c| c.is_ascii_digit()).to_string();
+            return Ok(Tok::Int(t.parse().unwrap_or(i64::MAX)));
+        }
+        for (prefix, radix) in [("0x", 16), ("0b", 2)] {
+            if self.at(prefix) {
+                self.pos += 2;
+                let t = self.take_while(|c| c.is_ascii_alphanumeric() || c == '_').replace('_', "");
+                return i64::from_str_radix(&t, radix)
+                    .map(Tok::Int)
+                    .map_err(|_| Diag::error("syntax", self.span(lo), "this is not a valid Int literal"));
+            }
+        }
+        let digits = |c: char| c.is_ascii_digit() || c == '_';
+        self.take_while(digits);
+        let mut float = false;
+        let rest = &self.src.as_bytes()[self.pos..];
+        if rest.first() == Some(&b'.') && rest.get(1).is_some_and(|b| b.is_ascii_digit()) {
+            float = true;
+            self.pos += 1;
+            self.take_while(digits);
+        }
+        let rest = &self.src.as_bytes()[self.pos..];
+        if matches!(rest.first(), Some(b'e' | b'E')) {
+            let skip = if matches!(rest.get(1), Some(b'+' | b'-')) { 2 } else { 1 };
+            if rest.get(skip).is_some_and(|b| b.is_ascii_digit()) {
+                float = true;
+                self.pos += skip;
+                self.take_while(digits);
+            }
+        }
+        let t = self.src[lo..self.pos].replace('_', "");
+        if float {
+            Ok(Tok::Float(t.parse().unwrap()))
+        } else {
+            t.parse().map(Tok::Int).map_err(|_| {
+                Diag::error("syntax", self.span(lo), "this number does not fit in an Int")
+                    .help("Int holds -9223372036854775808 to 9223372036854775807; write `.0` for a Float")
+            })
+        }
+    }
+
+    fn escape(&mut self) -> Res<char> {
+        let lo = self.pos;
+        self.pos += 1;
+        let c = self.peek().unwrap_or(' ');
+        self.pos += c.len_utf8().min(self.src.len() - self.pos);
+        Ok(match c {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            '0' => '\0',
+            '\\' | '"' | '\'' | '$' => c,
+            'u' if self.at("{") => {
+                self.pos += 1;
+                let hex = self.take_while(|c| c.is_ascii_hexdigit()).to_string();
+                let ch = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32);
+                match ch {
+                    Some(ch) if self.at("}") => {
+                        self.pos += 1;
+                        ch
+                    }
+                    _ => return Err(Diag::error("syntax", self.span(lo), "invalid unicode escape").help("write it like `\\u{1F600}`")),
+                }
+            }
+            _ => {
+                return Err(Diag::error("syntax", self.span(lo), format!("unknown escape `\\{c}`"))
+                    .help("valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$ \\u{...}"));
+            }
+        })
+    }
+
+    fn string(&mut self) -> Res<Tok> {
+        let lo = self.pos;
+        if self.at("\"\"\"") {
+            self.pos += 3;
+            let Some(n) = self.src[self.pos..].find("\"\"\"") else {
+                return Err(Diag::error("syntax", self.span(lo), "this text block is never closed"));
+            };
+            let raw = self.src[self.pos..self.pos + n].replace("\r\n", "\n");
+            self.pos += n + 3;
+            return Ok(Tok::Str(vec![StrPart::Lit(trim_block(&raw))]));
+        }
+        self.pos += 1;
+        let mut parts = vec![];
+        let mut lit = String::new();
+        loop {
+            match self.peek() {
+                None | Some('\n') => {
+                    return Err(Diag::error("syntax", self.span(lo), "this string is never closed")
+                        .help("add a closing `\"`, or use \"\"\" for text that spans lines"));
+                }
+                Some('"') => {
+                    self.pos += 1;
+                    break;
+                }
+                Some('\\') => lit.push(self.escape()?),
+                Some('$') => {
+                    let start = self.pos;
+                    self.pos += 1;
+                    let code = if self.at("{") {
+                        self.pos += 1;
+                        self.run(true)?
+                    } else if self.peek().is_some_and(|c| c.is_alphabetic() || c == '_') {
+                        let w = self.take_while(|c| c.is_alphanumeric() || c == '_').to_string();
+                        let span = self.span(start + 1);
+                        let tok = if w == "this" { Tok::Kw("this") } else { Tok::Ident(w) };
+                        vec![Token { tok, span, nl: false }, Token { tok: Tok::Eof, span, nl: true }]
+                    } else {
+                        lit.push('$');
+                        continue;
+                    };
+                    if !lit.is_empty() {
+                        parts.push(StrPart::Lit(std::mem::take(&mut lit)));
+                    }
+                    parts.push(StrPart::Code(code));
+                }
+                Some(c) => {
+                    lit.push(c);
+                    self.pos += c.len_utf8();
+                }
+            }
+        }
+        if !lit.is_empty() || parts.is_empty() {
+            parts.push(StrPart::Lit(lit));
+        }
+        Ok(Tok::Str(parts))
+    }
+}
+
+/// Java text-block rules: drop the first blank line and the common indentation.
+fn trim_block(raw: &str) -> String {
+    let Some((first, rest)) = raw.split_once('\n') else { return raw.to_string() };
+    if !first.trim().is_empty() {
+        return raw.to_string();
+    }
+    let lines: Vec<&str> = rest.split('\n').collect();
+    let last = lines.len() - 1;
+    let indent = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| !l.trim().is_empty() || *i == last)
+        .map(|(_, l)| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    lines.iter().map(|l| l.get(indent..).unwrap_or("")).collect::<Vec<_>>().join("\n")
+}

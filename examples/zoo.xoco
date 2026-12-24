@@ -1,0 +1,57 @@
+// Classes that build on each other: a parent, its children, and an interface.
+
+interface Swimmer {
+    fun swim(): String
+}
+
+abstract class Animal(name: String) {
+    var hunger = 5
+
+    abstract fun sound(): String
+
+    fun speak(): String = "$name says ${sound()}"
+
+    mut fun eat(food: Int) {
+        hunger = max(0, hunger - food)
+    }
+}
+
+class Lion(name: String) : Animal(name) {
+    override fun sound(): String = "ROAR"
+
+    // A lion needs twice as much as the others.
+    override mut fun eat(food: Int) {
+        super.eat(food / 2)
+    }
+}
+
+class Penguin(name: String) : Animal(name), Swimmer {
+    override fun sound(): String = "honk"
+    fun swim(): String = "$name dives in"
+}
+
+class Zoo {
+    var animals: List<Animal> = []
+
+    mut fun add(own animal: Animal) { animals.add(animal) }
+
+    mut fun feed(food: Int) {
+        for (mut a in animals) a.eat(food)
+    }
+
+    fun hungry(): List<String> = [a.name for a in animals if a.hunger > 0]
+}
+
+fun main() {
+    var zoo = Zoo()
+    zoo.add(Lion("Leo"))
+    zoo.add(Penguin("Pip"))
+
+    for (a in zoo.animals) {
+        println(a.speak())
+        if (a is Swimmer) println(a.swim())
+    }
+
+    zoo.feed(6)
+    println("Still hungry: ${zoo.hungry().joinToString()}")
+}

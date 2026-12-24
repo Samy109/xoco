@@ -1,0 +1,3 @@
+// stops: the library `shapes` failed: boom inside
+import shapes
+fun main() { println(boom()) }

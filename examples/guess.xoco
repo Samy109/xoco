@@ -1,0 +1,18 @@
+// Guess the number. Run it with: xoco examples/guess.xoco
+val secret = random(1..100)
+var tries = 0
+
+println("I picked a number from 1 to 100.")
+while (true) {
+    val line = ask("Your guess? ")
+    val guess = line.toInt()
+    if (guess == null) {
+        println("Please type a number.")
+        continue
+    }
+    tries += 1
+    if (guess < secret) println("Higher!")
+    else if (guess > secret) println("Lower!")
+    else break
+}
+println("Yes! You got it in $tries tries.")

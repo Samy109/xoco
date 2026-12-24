@@ -1,0 +1,154 @@
+//# use-after-move
+fun eat(own xs: List<Int>) { println(xs.size) }
+fun main() {
+    val xs = [1]
+    eat(own xs)
+    println(xs)
+}
+//# use-after-move
+fun main() {
+    val xs = [1]
+    val ys = xs
+    println(xs)
+    println(ys)
+}
+//# use-after-move
+fun eat(own xs: List<Int>) { println(xs.size) }
+fun main() {
+    val xs = [1]
+    for (_i in 1..2) eat(own xs)
+}
+//# use-after-move
+fun eat(own xs: List<Int>) { println(xs.size) }
+fun main() {
+    val xs = [1]
+    if (xs.size > 3) eat(own xs)
+    println(xs)
+}
+//# fine
+fun eat(own xs: List<Int>) { println(xs.size) }
+fun main() {
+    for (i in 1..2) {
+        val xs = [i]
+        eat(own xs)
+    }
+}
+//# fine
+fun eat(own xs: List<Int>) { println(xs.size) }
+fun main() {
+    var xs = [1]
+    for (i in 1..2) {
+        eat(own xs)
+        xs = [i]
+    }
+    println(xs)
+}
+//# needs-own
+fun eat(own xs: List<Int>) { println(xs.size) }
+fun main() {
+    val xs = [1]
+    eat(xs)
+}
+//# needs-mut
+fun grow(mut xs: List<Int>) { xs.add(1) }
+fun main() {
+    var xs = [1]
+    grow(xs)
+    println(xs)
+}
+//# needless-mode
+fun show(xs: List<Int>) { println(xs) }
+fun main() {
+    var xs = [1]
+    xs.add(2)
+    show(mut xs)
+}
+//# not-changeable
+fun main() {
+    val xs = [1]
+    xs.add(2)
+    println(xs)
+}
+//# not-changeable
+fun grow(xs: List<Int>) { xs.add(1) }
+fun main() { grow([1]) }
+//# not-changeable
+class Dog(var age: Int) { fun birthday() { age += 1 } }
+fun main() { Dog(1).birthday() }
+//# not-changeable
+class Dog(age: Int)
+fun main() {
+    var d = Dog(1)
+    d.age = 2
+    println(d.age)
+}
+//# in-use
+fun main() {
+    var xs = [1]
+    for (x in xs) xs.add(x)
+}
+//# in-use
+fun both(mut a: List<Int>, b: List<Int>) { a.addAll(b) }
+fun main() {
+    var xs = [1]
+    both(mut xs, xs)
+}
+//# borrowed
+class Box(items: List<Int>)
+fun open(b: Box): List<Int> = b.items
+fun main() { println(open(Box([1]))) }
+//# use-after-move
+fun main() {
+    val xs = [1]
+    val t = spawn { xs.sum() }
+    println(xs)
+    println(t.wait())
+}
+//# not-changeable
+fun main() {
+    var n = 0
+    val t = spawn { n += 1 }
+    t.wait()
+    println(n)
+}
+//# infinite-type
+data class Node(next: Node)
+fun main() { println(1) }
+//# borrowed ~ head.take()
+class Node(value: Int, var next: Node?)
+class Stack {
+    var head: Node? = null
+    mut fun push(v: Int) {
+        val old = head
+        head = Node(v, old)
+    }
+}
+fun main() { println(Stack().head?.value) }
+//# use-after-move ~ a part of
+class Two(var a: List<Int>, var b: List<Int>)
+fun main() {
+    val t = Two([1], [2])
+    val a = t.a
+    val whole = t
+    println(a.size + whole.b.size)
+}
+//# fine
+class Two(var a: List<Int>, var b: List<Int>)
+fun main() {
+    var t = Two([1], [2])
+    val a = t.a
+    val b = t.b
+    println(a + b)
+    t.a = [3]
+    t.b = [4]
+    println(t.a)
+}
+//# use-after-move
+class Two(var a: List<Int>, var b: List<Int>)
+fun main() {
+    val t = Two([1], [2])
+    for (_i in 1..2) {
+        val a = t.a
+        println(a)
+    }
+}

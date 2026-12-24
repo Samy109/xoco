@@ -1,0 +1,3 @@
+// stops: zero character
+import tally
+fun main() { println(join(["a\0b"], null)) }

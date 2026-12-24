@@ -1,0 +1,5 @@
+import shapes
+
+fun join(xs: List<String>): String = xs.joinToString("+")
+fun String.twice(): String = this + this
+private fun multiply(): Int = 1

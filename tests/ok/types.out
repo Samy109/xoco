@@ -1,0 +1,23 @@
+circle with area 3.1
+shape with area 4.0
+7.14159
+round 1.0
+square
+true
+1.5
+-10
+Add(left=Num(value=2), right=Mul(left=Num(value=3), right=Neg(inner=Num(value=4))))
+paid
+only 6.0
+6.0
+["opened by Zed", "deposit 10.0"]
+<8.0, 12.0>
+true
+<1.0, 9.0>
+3
+b
+1
+HEY!
+9
+x
+2

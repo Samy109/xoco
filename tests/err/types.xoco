@@ -1,0 +1,139 @@
+//# fine
+fun main() { println("ok") }
+//# type-mismatch
+val x: Int = "hi"
+println(x)
+//# type-mismatch
+println(1 + true)
+//# unknown-name
+println(nam)
+//# unknown-method
+println([1].push(2))
+//# unknown-type
+val x: Strin = "a"
+println(x)
+//# unknown-type
+fun main() { val x = [] }
+//# argument-count
+fun f(a: Int, b: Int): Int = a + b
+fun main() { println(f(1)) }
+//# argument-count
+fun f(a: Int): Int = a
+fun main() { println(f(1, 2)) }
+//# unknown-argument
+fun f(a: Int): Int = a
+fun main() { println(f(b = 1)) }
+//# missing-return
+fun f(a: Int): Int { if (a > 1) return 2 }
+fun main() { println(f(1)) }
+//# missing-else
+val x = if (1 < 2) 5
+println(x)
+//# maybe-null
+val xs = ["a": [1]]
+println(xs["a"].size)
+//# maybe-null
+val s: String? = readLine()
+println(s.uppercase())
+//# type-mismatch
+val n: Int = "5".toInt()
+println(n)
+//# missing-case
+enum Light { Red, Green }
+fun main() {
+    val l = Light.Red
+    println(when (l) { Red -> 1 })
+}
+//# missing-case
+val n = 4
+println(when (n) { 1 -> "a", 2 -> "b" })
+//# missing-case
+val p = (true, false)
+println(when (p) { (true, _) -> 1, (_, true) -> 2 })
+//# warning unreachable
+val n = 4
+println(when (n) { 1..5 -> "a", 3 -> "b", else -> "c" })
+//# unhandled-error
+fun f(): Int throws String { throw "no" }
+fun main() { println(f()) }
+//# unhandled-error
+fun f(): Int throws String { throw "no" }
+fun main() { println(try f()) }
+//# type-mismatch
+interface Shape { fun area(): Float }
+class Rock(size: Int)
+fun f(s: Shape): Float = s.area()
+fun main() { println(f(Rock(1))) }
+//# missing-method
+interface Shape { fun area(): Float }
+class Rock(size: Int) : Shape {}
+fun main() { println(Rock(1).area()) }
+//# signature
+interface Shape { fun area(): Float }
+class Rock(size: Int) : Shape { fun area(): Int = size }
+fun main() { println(Rock(1).area()) }
+//# not-comparable
+class Rock(size: Int)
+fun main() { println([Rock(1)].max()) }
+//# not-hashable
+val m = [[1.5]: 2]
+println(m)
+//# private
+class Safe(private code: Int)
+fun main() { println(Safe(1).code) }
+//# syntax
+println("hi
+//# syntax
+fun main() { println(1)
+//# not-in-loop
+fun main() { break }
+//# duplicate
+fun f() {}
+fun f() {}
+fun main() { f() }
+//# recursive-result
+fun f(n: Int) = f(n - 1)
+fun main() { println(f(2)) }
+//# import
+import nowhere
+fun main() {}
+//# main
+fun helper() {}
+//# divide-by-zero
+println(5 / 0)
+//# warning needless-null-check
+val n = 5
+println(n ?: 6)
+//# warning unused
+fun main() { val n = 5 }
+//# warning needless-var
+var n = 5
+println(n)
+//# warning unreachable
+fun main() {
+    return
+    println(1)
+}
+//# missing-interface
+interface Shape { fun area(): Float }
+class Rock(size: Int)
+fun <S: Shape> f(s: S): Float = s.area()
+fun main() { println(f(Rock(1))) }
+//# fine
+val n = 5
+val t = spawn { if (n > 3) println("big") }
+t.wait()
+//# pattern
+enum Light { Red, Green }
+fun main() { println(when (Light.Red) { Blue -> 1, else -> 2 }) }
+//# not-static
+class A { fun f() {} }
+fun main() { A.f() }
+//# warning unused-value
+fun main() { 1 + 2 }
+//# warning unreachable
+val s = "a"
+println(when (s) { "a" -> 1, "b" -> 2, "a" -> 3, else -> 4 })
+//# syntax
+class A { var xs = [] }
+fun main() { println(A().xs) }

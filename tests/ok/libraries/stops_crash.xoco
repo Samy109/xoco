@@ -1,0 +1,3 @@
+// stops: the library `counting` failed: index out of bounds
+import counting
+fun main() { crash() }

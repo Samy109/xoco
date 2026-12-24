@@ -1,0 +1,101 @@
+sealed interface Problem { val code: Int }
+class Missing(override val code: Int) : Problem
+class Broken(override val code: Int, val part: String) : Problem
+enum Net { Down, Slow(ms: Int) }
+
+fun load(n: Int): String throws Problem, Net {
+    when (n) {
+        1 -> throw Missing(1)
+        2 -> throw Broken(2, "door")
+        3 -> throw Net.Down
+        4 -> throw Net.Slow(20)
+        else -> return "ok $n"
+    }
+}
+// The same list, in another order, passes on without a word.
+fun again(n: Int): String throws Net, Problem = try load(n)
+
+fun all(n: Int): String {
+    return try { again(n) } catch (e: Problem) { "problem ${e.code}" } catch (e: Net) { "net $e" }
+}
+fun any(n: Int): String {
+    try { return again(n) } catch (e: Net) { return "net" } catch (e: Problem) { return "problem" } finally { print("[$n]") }
+}
+
+class Tree(val value: Int, val left: Tree?, val right: Tree?) {
+    fun walk(): Channel<Int> {
+        if (left != null) for (x in left.walk()) yield x
+        yield value
+        if (right != null) for (x in right.walk()) yield x
+    }
+}
+fun forever(from: Int): Channel<Int> {
+    var n = from
+    while (true) {
+        yield n
+        n += 1
+    }
+}
+fun words(text: String): Channel<String> {
+    for (w in text.split(" ")) {
+        if (w == "stop") return
+        yield w
+    }
+}
+
+interface Clicker {
+    fun click(x: Int, y: Int)
+    fun name(): String = "clicker"
+}
+abstract class Animal(val legs: Int) {
+    abstract fun sound(): String
+    fun speak(): String = "${sound()} on $legs legs"
+}
+interface Box<T> {
+    fun get(): T
+    static fun <T> of(x: T): String = "box of $x"
+}
+class Many(val inner: Box<Int>, val note: Clicker) : Box<Int> by inner, Clicker by note
+
+class Lazy(val name: String) {
+    val big: List<Int> by lazy { [n * n for n in 1..5] }
+    val upper: String by lazy { name.uppercase() + big.size }
+}
+class User(val name: String, var age: Int) {
+    constructor(name: String, born: Int, now: Int) : this(name, now - born) {
+        if (age < 0) age = 0
+        for (i in 0..<now) { if (i > 2) return }
+    }
+}
+
+fun main() {
+    for (n in 1..5) println(all(n))
+    for (n in 1..5) println(any(n))
+    val t = Tree(4, Tree(2, Tree(1, null, null), Tree(3, null, null)), Tree(6, null, null))
+    println(t.walk().toList())
+    for (n in forever(10)) { if (n > 13) break; print("$n ") }
+    println()
+    println([w.size for w in words("a bb ccc stop dddd")])
+    val hits = Shared<List<Int>>([])
+    val c: Clicker = object : Clicker {
+        override fun click(x: Int, y: Int) { hits.update { it + [x * y] } }
+    }
+    c.click(3, 4)
+    c.click(5, 6)
+    println("${hits.get()} ${c.name()}")
+    val dog = object : Animal(4) { override fun sound(): String = "woof" }
+    println(dog.speak())
+    val b = object : Box<Int> { override fun get(): Int = 7 }
+    println(Box.of("x"))
+    val m = Many(b, c)
+    m.click(1, 1)
+    println("${m.get()} ${m.name()} ${hits.get().size}")
+    val z = Lazy("bo")
+    println("${z.upper} ${z.big}")
+    println("${User("a", 2000, 2020).age} ${User("b", 2000, 1990).age}")
+}
+
+test "try in a test" {
+    val r = try { load(1) } catch (e: Problem) { "p" } catch (e: Net) { "n" }
+    assert(r == "p")
+}

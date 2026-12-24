@@ -1,0 +1,96 @@
+// A calculator: split text into tokens, build a tree, work out the answer.
+enum Token { Num(value: Float), Op(symbol: Char), Open, Close }
+enum Expr {
+    Value(v: Float)
+    Binary(op: Char, left: Expr, right: Expr)
+}
+enum ParseError { Unexpected(at: Int), Ended }
+
+fun tokenize(text: String): List<Token> throws ParseError {
+    var out: List<Token> = []
+    val cs = text.chars()
+    var i = 0
+    while (i < cs.size) {
+        val c = cs[i]
+        when {
+            c.isWhitespace() -> i += 1
+            c.isDigit() -> {
+                var word = ""
+                while (i < cs.size && (cs[i].isDigit() || cs[i] == '.')) {
+                    word += cs[i].toString()
+                    i += 1
+                }
+                out.add(Token.Num(word.toFloat() ?: 0.0))
+            }
+            c in ['+', '-', '*', '/'] -> { out.add(Token.Op(c)); i += 1 }
+            c == '(' -> { out.add(Token.Open); i += 1 }
+            c == ')' -> { out.add(Token.Close); i += 1 }
+            else -> throw ParseError.Unexpected(i)
+        }
+    }
+    return out
+}
+
+class Parser(tokens: List<Token>) {
+    private var pos = 0
+    private fun peek(): Token? = if (pos < tokens.size) tokens[pos] else null
+
+    mut fun sum(): Expr throws ParseError {
+        var left = try product()
+        while (true) {
+            val op = when (peek()) {
+                Op(c) if c == '+' || c == '-' -> c
+                _ -> break
+            }
+            pos += 1
+            left = Expr.Binary(op, left, try product())
+        }
+        return left
+    }
+    mut fun product(): Expr throws ParseError {
+        var left = try atom()
+        while (true) {
+            val op = when (peek()) {
+                Op(c) if c == '*' || c == '/' -> c
+                else -> break
+            }
+            pos += 1
+            left = Expr.Binary(op, left, try atom())
+        }
+        return left
+    }
+    mut fun atom(): Expr throws ParseError {
+        val t = peek() ?: throw ParseError.Ended
+        pos += 1
+        return when (t) {
+            Num(v) -> Expr.Value(v)
+            Open -> {
+                val e = try sum()
+                pos += 1
+                e
+            }
+            else -> throw ParseError.Unexpected(pos - 1)
+        }
+    }
+}
+
+fun eval(e: Expr): Float = when (e) {
+    Value(v) -> v
+    Binary(op, l, r) -> {
+        val (a, b) = (eval(l), eval(r))
+        when (op) { '+' -> a + b, '-' -> a - b, '*' -> a * b, else -> a / b }
+    }
+}
+
+fun calc(s: String): Float throws ParseError {
+    var p = Parser(try tokenize(s))
+    val e = try p.sum()
+    return eval(e)
+}
+
+fun main() {
+    for (s in ["1 + 2 * 3", "(1 + 2) * 3", "2 *", "4 $ 4", "10 / 4 - 1"]) {
+        val r = try { calc(s).toString() } catch (e) { "error $e" }
+        println("$s = $r")
+    }
+}

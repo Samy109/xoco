@@ -1,0 +1,20 @@
+
+data class Word(val text: String, val times: Int)
+native class Counter {
+    native constructor(start: Int) throws String
+    native fun add(by: Int): Int
+    native fun name(): String
+    native fun twin(): Counter?
+    native own fun finish(): Int
+}
+native fun words(text: String): List<Word>
+native fun sum(xs: List<Float>, plus: Float?): Float
+native fun join(xs: List<String>, with: String?): String
+native fun each(n: Int, run: (Int, String) -> Int): Int
+native fun half(n: Int): Int throws String
+native fun letter(c: Char): Char
+native fun both(ok: Bool): (Bool, String?)
+native fun nothing()
+native fun find(n: Int): Word?
+native fun boom(): Int
+

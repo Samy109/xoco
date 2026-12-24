@@ -1,0 +1,13 @@
+//# native ~ next to it
+native fun f(): Int
+fun main() { println(f()) }
+//# native ~ known only to the library
+native class A { native constructor()
+ val x = 3 }
+fun main() { println(1) }
+//# native
+native fun <T> f(x: T): Int
+fun main() { println(1) }
+//# import
+import nolibrary
+fun main() { println(1) }

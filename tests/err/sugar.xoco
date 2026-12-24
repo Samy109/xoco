@@ -1,0 +1,113 @@
+//# inner-function ~ add a parameter for `k`
+fun main() {
+    val k = 3
+    fun add(x: Int): Int = x + k
+    println(add(4))
+}
+//# inner-function
+class A(n: Int) { fun f(): Int { fun g(): Int = n
+ return g() } }
+fun main() { println(A(2).f()) }
+//# unknown-type ~ in terms of itself
+typealias A = List<A>
+fun main() { println(1) }
+//# type-mismatch ~ data class P(...)
+class P(x: Int, y: Int)
+fun main() { val (a, b) = P(1, 2)
+ println(a + b) }
+//# type-mismatch ~ fun get(index: Int)
+class B
+fun main() { println(B()[1]) }
+//# syntax ~ write `a < b && b < c`
+fun f(): Int = 3
+fun main() { println(1 < f() < 5) }
+//# bad-assignment ~ worked out from other values
+class A(var w: Int) { val d: Int get() = w * 2 }
+fun main() { var a = A(1)
+ a.d = 4 }
+//# not-changeable ~ var xs
+fun main() { val xs = [1, 2]
+ xs.sortBy { it } }
+//# warning needless-try
+fun main() { try { println(1) } catch (e) { println(e) } finally { println(2) } }
+//# type-mismatch
+fun main() { val x = 3
+ val y = x ? 1 : 0
+ println(y) }
+//# syntax ~ write `!=`
+fun main() { println(true xor false) }
+//# unknown-name ~ a list is written
+fun main() { println(listOf(1, 2)) }
+//# syntax ~ a map is written
+fun main() { println(mapOf("a" to 1)) }
+//# unknown-name ~ a set is made from a list
+fun main() { println(setOf(1)) }
+//# unknown-method ~ value.also
+class A(var n: Int)
+fun main() { println(A(1).apply { n = 3 }) }
+//# unknown-method ~ take a slice
+fun main() { println("hello".substring(1, 2)) }
+//# syntax ~ as in Java
+fun main() { outer@ for (i in 1..3) { println(i) } }
+//# warning needless-check
+fun main() { println(3 instanceof Int) }
+//# syntax ~ leave out the `f`
+fun main() { println(f"hi") }
+//# syntax ~ a lambda goes between
+fun main() { println([1].map(x -> x + 1)) }
+//# syntax ~ write `for (x in items)`
+fun main() { for (Int x : [1]) println(x) }
+//# unknown-field ~ `Int.MAX`
+fun main() { println(Int.BIG) }
+//# unknown-name ~ x.sqrt()
+fun main() { println(Math.sqrt(2.0)) }
+//# stops: does not fit
+fun main() { println([1, 2][-5..]) }
+//# stops: a window needs at least 1 item
+fun main() { println([1, 2].windowed(0)) }
+//# type-mismatch ~ no class in this program
+interface A
+interface B : A
+fun f(a: A): Bool = a is B
+fun main() { println(1) }
+//# warning needless-check
+interface A
+class B : A
+fun main() { println(B() is A) }
+//# unknown-name ~ belongs to the main part of the program
+var score = 0
+fun up() { score += 1 }
+up()
+println(score)
+//# syntax ~ to compare two things, write `==`
+val x = 1
+if (x = 1) { println("a") }
+//# unknown-name ~ make it first: `var score = ...`
+score = 5
+//# syntax ~ for (var i = 0; i < 10; i++)
+for (int i = 0; i < 3; i++) { println(i) }
+//# type-mismatch ~ all items of a list have the same type
+println([1, "a"])
+//# syntax ~ `[1, 2, 3].toSet()`
+println({1, 2, 3})
+//# syntax ~ use square brackets
+println({"a": 1})
+//# syntax ~ write `2.pow(3)`
+println(2 ** 3)
+//# syntax ~ is made only once
+object Config(x: Int) { }
+//# syntax ~ so it has to come last
+fun sum(xs: Int..., y: Int): Int = 0
+//# syntax ~ name an argument with `=`
+fun f(times: Int): Int = times
+println(f(times: 2))
+//# pattern ~ with a comma
+println(when (3) { 1 | 2 -> "a"
+ else -> "b" })
+//# syntax ~ needs `val` or `var` in front
+class Dog { name: String }
+//# syntax ~ a `)` is missing
+println("hi"
+//# type-mismatch ~ `text.toInt() ?: 0`
+val age = "12"
+println(age > 10)

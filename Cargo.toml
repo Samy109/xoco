@@ -1,0 +1,18 @@
+[package]
+name = "xoco"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+repository = "https://github.com/Samy109/xoco"
+description = "The Xoco programming language compiler"
+
+[[bin]]
+name = "xoco"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.dev]
+opt-level = 0
+debug = false

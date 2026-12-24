@@ -1,0 +1,61 @@
+// Classes, checked errors and exhaustive `when`.
+enum BankError {
+    NotEnough(missing: Int)
+    NoAccount(name: String)
+}
+
+class Account(owner: String) {
+    private var balance = 0
+
+    mut fun deposit(amount: Int) { balance += amount }
+
+    mut fun withdraw(amount: Int) throws BankError {
+        if (amount > balance) throw BankError.NotEnough(amount - balance)
+        balance -= amount
+    }
+
+    fun show(): String = "$owner has $balance"
+}
+
+class Bank {
+    var accounts: Map<String, Account> = [:]
+
+    mut fun open(name: String, amount: Int) {
+        var a = Account(name)
+        a.deposit(amount)
+        accounts[name] = a
+    }
+
+    mut fun withdraw(name: String, amount: Int) throws BankError {
+        when (mut accounts[name]) {
+            null -> throw BankError.NoAccount(name)
+            account -> try account.withdraw(amount)
+        }
+    }
+
+    mut fun transfer(from: String, to: String, amount: Int) throws BankError {
+        if (!accounts.containsKey(to)) throw BankError.NoAccount(to)
+        try withdraw(from, amount)
+        accounts[to]?.deposit(amount)
+    }
+}
+
+fun explain(e: BankError): String = when (e) {
+    NotEnough(missing) -> "you need $missing more"
+    NoAccount(name) -> "nobody here is called $name"
+}
+
+fun main() {
+    var bank = Bank()
+    bank.open("Ann", 100)
+    bank.open("Bob", 20)
+    for ((from, to, amount) in [("Ann", "Bob", 70), ("Ann", "Bob", 50), ("Bob", "Zed", 1)]) {
+        try {
+            try bank.transfer(from, to, amount)
+            println("$from paid $to $amount")
+        } catch (e) {
+            println("No: ${explain(e)}")
+        }
+    }
+    for ((_, account) in bank.accounts) println(account.show())
+}

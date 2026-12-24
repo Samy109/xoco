@@ -1,0 +1,20 @@
+6 2 Tree(value=2, left=null, right=null)
+rose in Eden of 6, garden Eden
+Bed(plant="rose")
+1 1
+4 rose Eden
+3 rose Eden
+tulip in Eden of 6, garden Eden
+ab
+6 (1+(2+3)) ["x", "x", "x"] [2, 2]
+["<1>", "<2>"] ("k", 7)
+["<3>", "<4>", "<5>"] ("k", 14)
+[4, 9]
+18
+note done
+calling with 5
+15
+calling with 1
+8
+calling with 7
+42

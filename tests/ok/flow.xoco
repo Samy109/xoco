@@ -1,0 +1,160 @@
+// finally
+class Bad1(why: String)
+class Worse1(n: Int)
+fun f1(n: Int): Int throws Bad1 { if (n > 2) throw Bad1("big $n")
+ return n }
+fun g1(n: Int): String throws Bad1 { try { val x = f1(n)
+  if (x == 1) return "one"
+  return "x$x" } finally { println("clean $n") } }
+fun h1(n: Int): Int { try { return f1(n) } catch (e) { println("caught", e.why)
+  return -1 } finally { println("done $n") } }
+fun part1() { println(h1(1), h1(5))
+ try { println(g1(1))
+  println(g1(2))
+  println(g1(3)) } catch (e) { println("outer", e) } finally { println("end") }
+ val v = try { f1(9) } catch (e) { 7 } finally { println("v") }
+ println(v)
+ outer: for (i in 1..3) { for (j in 1..3) { try { if (j == 2) continue outer
+     if (i == 3) break outer
+     println(i, j) } finally { println("f", i, j) } } }
+ try { println("a") } finally { println("b") } }
+
+// several catch blocks
+class Bad2(why: String)
+class Worse2(n: Int)
+fun f2(n: Int): Int throws Bad2 { if (n > 2) throw Bad2("big")
+ return n }
+fun w2(n: Int): Int throws Worse2 { if (n > 1) throw Worse2(n)
+ return n }
+fun both2(a: Int, b: Int): String { try { return "ok ${f2(a) + w2(b)}" } catch (e: Bad2) { return "bad ${e.why}" } catch (e: Worse2) { return "worse ${e.n}" } finally { print("* ") } }
+fun outer2(a: Int): String throws Worse2 { try { f2(a)
+  w2(a)
+  return "fine" } catch (e: Bad2) { return "B" } }
+fun part2() { println(both2(1, 1), both2(3, 1), both2(1, 2))
+ println(try { outer2(2) } catch (e) { "W${e.n}" })
+ println(try { outer2(3) } catch (e) { "W${e.n}" }) }
+
+// loops
+fun part3() { for (var i = 0; i < 6; i++) { if (i == 2) continue
+  if (i == 5) break
+  print("$i ") }
+ println()
+ rows: while (true) { for (x in [1, 2, 3]) { if (x == 2) break rows
+   println(x) } }
+ for (var i = 0; i < 3; i += 1) for (var j = 0; j < 2; j++) print("$i$j ")
+ println()
+ var n = 0
+ again: do { n++
+  for (k in 1..3) { if (k == 2) continue again } } while (n < 4)
+ println(n, n > 3 ? "big" : "small", n == 1 ? 1 : n == 4 ? 44 : 0)
+ val s: Any2x3 = D3(1)
+ println(s instanceof D3 ? "d" : "no", s is D3 ? 1 : 2) }
+interface Any2x3 {}
+class D3(x: Int) : Any2x3
+
+// try (...) closes what it made
+class Res4(name: String) { var open = true
+ mut fun close() { open = false
+  println("close $name") }
+ fun read(): Int throws Oops4 { if (name == "b") throw Oops4(3)
+  return 5 } }
+class Oops4(n: Int)
+fun go4(n: String): Int { try (var r = Res4(n)) { println("using ${r.name}")
+  return r.read() } catch (e) { println("failed", e.n)
+  return 0 } }
+fun part4() { println(go4("a"))
+ println(go4("b"))
+ try (var a = Res4("x"); var b = Res4("y")) { println(a.name + b.name) } }
+
+// finally that leaves by itself
+fun f5(): Int { try { return 1 } finally { return 2 } }
+fun g5(): Int { for (i in 1..3) { try { return i } finally { continue } }
+ return 9 }
+fun part5() { println(f5(), g5()) }
+
+// shadow
+fun f6(): Int { val x = 1
+ try { val y = 5
+  if (y > 2) return y
+  println(y) } finally { val y = "in"
+  println(x, y) }
+ return 0 }
+fun part6() { println(f6()) }
+
+// val
+class E1x7(n: Int)
+fun may7(n: Int): List<Int> throws E1x7 { if (n == 0) throw E1x7(1)
+ return [n] }
+fun part7() { val xs = try { may7(2) } catch (e) { [] } finally { println("fin") }
+ println(xs)
+ var log: List<String> = []
+ for (i in 0..2) { try { println(may7(i)) } catch (e) { log += "e$i" } finally { log += "f$i" } }
+ println(log) }
+
+// finally in lambdas and loops
+class E1x8(n: Int)
+fun f8(x: Int): Int throws E1x8 { if (x == 2) throw E1x8(x)
+ return x }
+fun part8() { [1, 2, 3].forEach { try { println(f8(it)) } catch (e) { println("e", e.n) } finally { println("fin", it) } }
+ val g = { x: Int -> try { f8(x) } catch (e) { -1 } finally { println("g") } }
+ println(g(2), g(4))
+ var items = [1, 2, 3]
+ for (i in 0..5) { try { if (i % 2 == 0) continue
+   items.add(i) } finally { if (i == 4) break } }
+ println(items) }
+
+// errors on their way through finally
+class A9(n: Int)
+class B9(s: String)
+fun f9(x: Int) throws A9 { if (x > 0) throw A9(x) }
+fun g9(x: Int) throws B9 { try { f9(x) } catch (e) { throw B9("from ${e.n}") } finally { println("closing") } }
+fun h9(x: Int) throws B9 { while (true) { try { g9(x)
+   break } finally { println("round") } } }
+fun part9() { try { h9(0)
+  h9(1) } catch (e) { println(e.s) } }
+
+// errors behind an interface
+interface Problem10 { fun text(): String }
+class NoFile10(name: String) : Problem10 { fun text(): String = "no $name" }
+class NoNet10(n: Int) : Problem10 { fun text(): String = "net $n" }
+fun a10(n: Int) throws Problem10 { if (n == 1) throw NoFile10("x")
+ if (n == 2) throw NoNet10(7) }
+fun b10() throws NoFile10 { throw NoFile10("b") }
+fun all10(n: Int) throws Problem10 { try { a10(n)
+  b10() } finally { println("f") } }
+fun part10() { for (i in 0..2) { try { all10(i) } catch (e) { println(e.text()) } }
+ try { all10(1) } catch (e: Problem10) { when (e) { is NoFile10 -> println("file ${e.name}")
+   else -> println("other") } } }
+
+// errors with a parent class
+class Oops11(why: String)
+class Big11(why: String, n: Int) : Oops11(why)
+fun a11() throws Big11 { throw Big11("b", 3) }
+fun b11() throws Oops11 { try a11() }
+fun part11() { try { b11() } catch (e) { println(e, e.why) }
+ try { a11() } catch (e: Oops11) { println("oops", e.why) } }
+
+fun main() {
+    println("-- finally")
+    part1()
+    println("-- several catch blocks")
+    part2()
+    println("-- loops")
+    part3()
+    println("-- try (...) closes what it made")
+    part4()
+    println("-- finally that leaves by itself")
+    part5()
+    println("-- shadow")
+    part6()
+    println("-- val")
+    part7()
+    println("-- finally in lambdas and loops")
+    part8()
+    println("-- errors on their way through finally")
+    part9()
+    println("-- errors behind an interface")
+    part10()
+    println("-- errors with a parent class")
+    part11()
+}

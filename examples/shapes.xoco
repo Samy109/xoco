@@ -1,0 +1,26 @@
+// Interfaces, data classes and extension functions.
+interface Shape {
+    fun area(): Float
+    fun name(): String
+    fun describe(): String = "${name()} with area ${area().format(2)}"
+}
+
+data class Circle(radius: Float) : Shape {
+    fun area(): Float = 3.14159 * radius * radius
+    fun name(): String = "circle"
+}
+
+data class Rect(width: Float, height: Float) : Shape {
+    fun area(): Float = width * height
+    fun name(): String = if (width == height) "square" else "rectangle"
+}
+
+fun List<Shape>.totalArea(): Float = this.sumOf { it.area() }
+
+fun main() {
+    val shapes: List<Shape> = [Circle(1.0), Rect(2.0, 3.0), Rect(2.0, 2.0)]
+    for (s in shapes) println(s.describe())
+    println("total ${shapes.totalArea().format(2)}")
+    for (s in shapes) if (s is Circle) println("radius ${s.radius}")
+    println(Rect(1.0, 5.0).copy(height = 1.0))
+}

@@ -1,0 +1,107 @@
+interface Speaker {
+    fun speak(): String
+    fun twice(): String = speak() + speak()
+}
+
+abstract class Animal(name: String, var age: Int = 1) : Speaker {
+    var friends: List<Animal> = []
+    private var secret = "s"
+
+    abstract fun sound(): String
+    fun legs(): Int = 4
+    fun speak(): String = "$name says ${sound()}. "
+    fun describe(): String = "$name ($age) with ${legs()} legs"
+    mut fun birthday() { age += 1 }
+    static fun kinds(): Int = 3
+    fun peek(): String = secret
+}
+
+class Dog(name: String, breed: String) : Animal(name) {
+    var tricks: List<String> = []
+    override fun sound(): String = "woof"
+    mut fun learn(trick: String) { tricks.add(trick) }
+    override fun describe(): String = super.describe() + ", a $breed"
+}
+
+class Puppy(name: String) : Dog(name, "mix") {
+    override fun sound(): String = "yip"
+    override mut fun birthday() {
+        super.birthday()
+        learn("grow")
+    }
+}
+
+class Bird(name: String, canFly: Bool) : Animal(name, 3) {
+    override fun legs(): Int = 2
+    override fun sound(): String = "tweet"
+    fun twice(): String = "only once: " + speak()
+    fun toString(): String = "<bird $name>"
+}
+
+fun celebrate(mut a: Animal) { a.birthday() }
+fun Animal.shout(): String = sound().uppercase() + "!"
+fun Speaker.quote(): String = "'" + speak() + "'"
+fun hear(s: Speaker): String = s.twice()
+fun <S: Speaker> hearAny(s: S): String = s.speak()
+
+fun kind(a: Animal): String = when (a) {
+    Puppy p -> "puppy ${p.name}"
+    is Dog -> "dog"
+    Bird b if !b.canFly -> "walking bird"
+    else -> "other"
+}
+
+class Box<T>(var item: T) {
+    fun show(): String = "[$item]"
+    mut fun put(own x: T) { item = x }
+}
+class LoudBox<T>(item: T, var volume: Int) : Box<T>(item) {
+    override fun show(): String = super.show() + "!".repeat(volume)
+}
+
+fun main() {
+    var rex = Dog("Rex", "lab")
+    println(rex.describe())
+    rex.learn("sit")
+    rex.birthday()
+    println(rex.age)
+    println(rex)
+    var pup = Puppy("Bit")
+    celebrate(mut pup)
+    println(pup.tricks)
+    println(pup.speak() + pup.twice())
+    val zoo: List<Animal> = [rex.clone(), pup, Bird("Tui", false)]
+    for (a in zoo) println("${a.describe()} | ${kind(a)} | ${a.shout()} | ${hear(a)}| ${a.quote()}")
+    println(zoo)
+    for (a in zoo) if (a is Dog && a.tricks.isNotEmpty()) println("${a.name}: ${a.tricks}")
+    val mixed = [Dog("A", "x"), Bird("B", true)]
+    println(mixed.map { it.name })
+    println(hearAny(mixed[1]))
+    println(rex == rex.clone())
+    val speakers: List<Speaker> = [Puppy("P"), Bird("Q", true)]
+    for (s in speakers) if (s is Dog) println("a dog speaks: ${s.breed}")
+    var some: Animal = Bird("Z", true)
+    println(some.legs())
+    some = Dog("Y", "y")
+    println(some.legs())
+    some.friends.add(Puppy("F"))
+    println(some.friends[0].sound())
+    println(some.peek())
+    var b: Box<Int> = LoudBox(5, 2)
+    b.put(6)
+    println(b.show())
+    println(Box("x").show())
+    val maybe: Dog? = [Puppy("N")].first()
+    val asAnimal: Animal? = maybe
+    if (asAnimal != null) println(asAnimal.sound())
+    if (some is Dog) some.learn("spin")
+    when (some) {
+        is Dog -> println(some.tricks)
+        else -> println("no tricks")
+    }
+    val shared: Shared<Animal> = Shared(Puppy("S"))
+    println(shared.with { it.sound() })
+    println(Puppy.kinds())
+    val t = spawn { mixed[0].speak() }
+    println(t.wait())
+}

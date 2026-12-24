@@ -1,0 +1,19 @@
+problem 1
+problem 2
+net Down
+net Slow(ms=20)
+ok 5
+[1]problem
+[2]problem
+[3]net
+[4]net
+[5]ok 5
+[1, 2, 3, 4, 6]
+10 11 12 13 
+[1, 2, 3]
+[12, 30] clicker
+woof on 4 legs
+box of x
+7 clicker 3
+BO5 [1, 4, 9, 16, 25]
+20 0

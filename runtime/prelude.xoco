@@ -1,0 +1,217 @@
+// Signatures of everything built in. The bodies live in runtime/rt.rs.
+// Here (and only here) `private` means "also takes the caller's source line".
+
+fun <T> println(value: T)
+fun <T> print(value: T)
+fun readLine(): String?
+fun ask(question: String): String
+fun args(): List<String>
+fun clock(): Float
+fun sleep(milliseconds: Int)
+fun random(numbers: Range): Int
+fun randomFloat(): Float
+private fun panic(message: String): Nothing
+private fun assert(condition: Bool, message: String = "this should be true")
+fun exit(code: Int = 0): Nothing
+fun <T: Comparable> min(own a: T, own b: T): T
+fun <T: Comparable> max(own a: T, own b: T): T
+fun readFile(path: String): String throws String
+fun writeFile(path: String, text: String) throws String
+fun appendFile(path: String, text: String) throws String
+fun deleteFile(path: String) throws String
+fun fileExists(path: String): Bool
+fun listFiles(path: String): List<String> throws String
+fun <T> spawn(own work: () -> T): Task<T>
+
+fun <T> T.toString(): String
+fun <T> T.clone(): T
+fun <T: Comparable> T.coerceIn(own low: T, own high: T): T
+fun <T: Comparable> T.$within(own low: T, own high: T): Bool
+fun <T: Comparable> T.$until(own low: T, own high: T): Bool
+mut fun <T> T?.$take(): T?
+own fun <T> T.$share(): Shared<T>
+
+fun Int.toFloat(): Float
+fun Int.toChar(): Char
+private fun Int.abs(): Int
+fun Int.sign(): Int
+fun Int.isEven(): Bool
+fun Int.isOdd(): Bool
+private fun Int.pow(exponent: Int): Int
+private fun Int.$downTo(last: Int): Range
+fun Int.$inRange(numbers: Range): Bool
+fun <T> Int.$channel(): Channel<T>
+
+fun Float.toInt(): Int
+fun Float.abs(): Float
+fun Float.sign(): Float
+fun Float.roundToInt(): Int
+fun Float.pow(exponent: Float): Float
+fun Float.sqrt(): Float
+fun Float.floor(): Float
+fun Float.ceil(): Float
+fun Float.round(): Float
+fun Float.sin(): Float
+fun Float.cos(): Float
+fun Float.tan(): Float
+fun Float.asin(): Float
+fun Float.acos(): Float
+fun Float.atan(): Float
+fun Float.atan2(x: Float): Float
+fun Float.ln(): Float
+fun Float.log10(): Float
+fun Float.log2(): Float
+fun Float.exp(): Float
+fun Float.isNaN(): Bool
+fun Float.format(decimals: Int): String
+
+fun Char.isDigit(): Bool
+fun Char.isLetter(): Bool
+fun Char.isWhitespace(): Bool
+fun Char.isUppercase(): Bool
+fun Char.isLowercase(): Bool
+fun Char.isLetterOrDigit(): Bool
+fun Char.uppercase(): Char
+fun Char.lowercase(): Char
+fun Char.code(): Int
+fun Char.digit(): Int?
+private fun Char.$shift(by: Int): Char
+fun Char.$gap(other: Char): Int
+
+fun Range.toList(): List<Int>
+fun Range.size(): Int
+private fun Range.sum(): Int
+private fun Range.$step(by: Int): Range
+fun Range.isEmpty(): Bool
+
+fun String.size(): Int
+fun String.isEmpty(): Bool
+fun String.isNotEmpty(): Bool
+fun String.isBlank(): Bool
+fun String.isNotBlank(): Bool
+fun String.contains(part: String): Bool
+fun String.startsWith(part: String): Bool
+fun String.endsWith(part: String): Bool
+fun String.indexOf(part: String): Int?
+fun String.lastIndexOf(part: String): Int?
+fun String.first(): Char?
+fun String.last(): Char?
+fun String.take(count: Int): String
+fun String.drop(count: Int): String
+fun String.split(separator: String): List<String>
+fun String.lines(): List<String>
+fun String.words(): List<String>
+fun String.chars(): List<Char>
+fun String.trim(): String
+fun String.trimStart(): String
+fun String.trimEnd(): String
+fun String.removePrefix(part: String): String
+fun String.removeSuffix(part: String): String
+fun String.uppercase(): String
+fun String.lowercase(): String
+fun String.replace(old: String, new: String): String
+fun String.repeat(times: Int): String
+fun String.reversed(): String
+fun String.padStart(width: Int, with: String = " "): String
+fun String.padEnd(width: Int, with: String = " "): String
+fun String.toInt(): Int?
+fun String.toFloat(): Float?
+private fun String.$slice(numbers: Range): String
+private fun String.$cut(first: Int, last: Int, all: Bool): String
+private fun String.$charAt(index: Int): Char
+
+fun <T> List<T>.size(): Int
+fun <T> List<T>.isEmpty(): Bool
+fun <T> List<T>.isNotEmpty(): Bool
+mut fun <T> List<T>.add(own item: T)
+mut fun <T> List<T>.addAll(items: List<T>)
+private mut fun <T> List<T>.insert(index: Int, own item: T)
+private mut fun <T> List<T>.removeAt(index: Int): T
+mut fun <T> List<T>.removeFirst(): T?
+mut fun <T> List<T>.removeLast(): T?
+mut fun <T> List<T>.remove(item: T): Bool
+mut fun <T> List<T>.clear()
+private mut fun <T> List<T>.swap(a: Int, b: Int)
+mut fun <T> List<T>.reverse()
+mut fun <T> List<T>.shuffle()
+mut fun <T: Comparable> List<T>.sortDescending()
+mut fun <T> List<T>.$keep(own these: List<Bool>): Bool
+mut fun <T: Comparable> List<T>.sort()
+mut fun <T, K: Comparable> List<T>.$sortByKeys(own keys: List<K>, down: Bool)
+fun <T: Comparable> List<T>.sorted(): List<T>
+fun <T: Comparable> List<T>.sortedDescending(): List<T>
+fun <T: Comparable> List<T>.max(): T?
+fun <T: Comparable> List<T>.min(): T?
+fun <T> List<T>.contains(item: T): Bool
+fun <T> List<T>.indexOf(item: T): Int?
+fun <T> List<T>.lastIndexOf(item: T): Int?
+fun <T> List<T>.indices(): Range
+fun <T> List<T>.lastIndex(): Int
+fun <T> List<T>.random(): T?
+fun <T> List<T>.shuffled(): List<T>
+fun <T> List<T>.get(index: Int): T?
+fun <T> List<T>.first(): T?
+fun <T> List<T>.last(): T?
+fun <T> List<T>.take(count: Int): List<T>
+fun <T> List<T>.drop(count: Int): List<T>
+fun <T> List<T>.takeLast(count: Int): List<T>
+fun <T> List<T>.dropLast(count: Int): List<T>
+fun <T> List<T>.reversed(): List<T>
+fun <T> List<T>.withIndex(): List<(Int, T)>
+fun <T, U> List<T>.zip(other: List<U>): List<(T, U)>
+private fun <T> List<T>.chunked(size: Int): List<List<T>>
+private fun <T> List<T>.windowed(size: Int): List<List<T>>
+fun <T> List<List<T>>.flatten(): List<T>
+fun <T> List<T?>.filterNotNull(): List<T>
+fun <T: Hashable> List<T>.toSet(): Set<T>
+fun <T: Hashable> List<T>.distinct(): List<T>
+fun <T> List<T>.joinToString(separator: String = ", "): String
+fun <T> List<T>.$concat(other: List<T>): List<T>
+fun <T> List<T>.$with(item: T): List<T>
+fun <T> List<T>.$without(others: List<T>): List<T>
+fun <T> List<T>.$butNot(item: T): List<T>
+private fun <T> List<T>.$cut(first: Int, last: Int, all: Bool): List<T>
+private fun <T> List<T>.$slice(numbers: Range): List<T>
+private fun List<Int>.sum(): Int
+private fun List<Float>.sum(): Float
+fun List<Float>.average(): Float
+fun List<Int>.average(): Float
+fun <K: Hashable, V> List<(K, V)>.toMap(): Map<K, V>
+
+fun <K: Hashable, V> Map<K, V>.size(): Int
+fun <K: Hashable, V> Map<K, V>.isEmpty(): Bool
+fun <K: Hashable, V> Map<K, V>.isNotEmpty(): Bool
+fun <K: Hashable, V> Map<K, V>.get(key: K): V?
+fun <K: Hashable, V> Map<K, V>.containsKey(key: K): Bool
+mut fun <K: Hashable, V> Map<K, V>.remove(key: K): V?
+mut fun <K: Hashable, V> Map<K, V>.clear()
+fun <K: Hashable, V> Map<K, V>.$merge(other: Map<K, V>): Map<K, V>
+mut fun <K: Hashable, V> Map<K, V>.addAll(other: Map<K, V>)
+mut fun <K: Hashable, V> Map<K, V>.$set(own key: K, own value: V)
+fun <K: Hashable, V> Map<K, V>.keys(): List<K>
+fun <K: Hashable, V> Map<K, V>.values(): List<V>
+fun <K: Hashable, V> Map<K, V>.toList(): List<(K, V)>
+
+fun <T: Hashable> Set<T>.size(): Int
+fun <T: Hashable> Set<T>.isEmpty(): Bool
+fun <T: Hashable> Set<T>.isNotEmpty(): Bool
+mut fun <T: Hashable> Set<T>.add(own item: T): Bool
+mut fun <T: Hashable> Set<T>.addAll(items: Set<T>)
+fun <T: Hashable> Set<T>.$with(item: T): Set<T>
+fun <T: Hashable> Set<T>.$butNot(item: T): Set<T>
+mut fun <T: Hashable> Set<T>.remove(item: T): Bool
+fun <T: Hashable> Set<T>.contains(item: T): Bool
+mut fun <T: Hashable> Set<T>.clear()
+fun <T: Hashable> Set<T>.toList(): List<T>
+fun <T: Hashable> Set<T>.union(other: Set<T>): Set<T>
+fun <T: Hashable> Set<T>.intersect(other: Set<T>): Set<T>
+fun <T: Hashable> Set<T>.minus(other: Set<T>): Set<T>
+
+private fun <T> Shared<T>.get(): T
+private fun <T> Shared<T>.set(own value: T)
+fun <T> Task<T>.wait(): T
+private fun <T> Channel<T>.send(own value: T)
+fun <T> Channel<T>.receive(): T?
+fun <T> Channel<T>.toList(): List<T>
+fun <T> Channel<T>.$offer(own value: T): Bool
+fun <T> Channel<T>.close()

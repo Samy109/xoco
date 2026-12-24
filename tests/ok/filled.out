@@ -1,0 +1,18 @@
+-- filling in the type of a generic parent
+names:a/b! 2 a xy
+sum:7 sum:72 names:a/b!2 Nums1(items=[3, 4])
+any11 Any2x1(items=[true])
+names:a/b! Names1(items=["a", "b"], extra="!") pq
+NAMES:! Loud1(items=[], extra="!") pq
+true 2
+nums
+-- iface
+10 2 ["q"] q
+zz false true
+["k"] S2(one="k", x="k")
+-- nested
+Rev3(k="a", v=1)
+a 1
+-- iface-scalar
+true false false
+6 false

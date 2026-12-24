@@ -1,0 +1,84 @@
+// filling in the type of a generic parent
+abstract class Repo1<T> { protected var items: List<T> = []
+ abstract fun label(): String
+ abstract fun pick(own a: T, b: T): T
+ mut fun save(own x: T) { items.add(own x) }
+ fun first(): T? = items.first()
+ fun count(): Int = items.size }
+class Names1 : Repo1<String>() { var extra = "!"
+ override fun label(): String = "names:" + items.joinToString("/") + extra
+ override fun pick(own a: String, b: String): String = a + b }
+class Nums1 : Repo1<Int>() { override fun label(): String = "sum:${items.sum()}"
+ override fun pick(own a: Int, b: Int): Int = max(a, b) }
+class Any2x1<K> : Repo1<K>() { override fun label(): String = "any${count()}"
+ override fun pick(own a: K, b: K): K = a }
+class Loud1 : Names1() { override fun label(): String = super.label().uppercase() }
+fun show1(r: Repo1<Int>): String = r.label()
+fun <T> gen1(r: Repo1<T>): String = r.label() + r.count()
+fun part1() { var n = Names1()
+ n.save("a")
+ n.save("b")
+ println(n.label(), n.count(), n.first(), n.pick("x", "y"))
+ var k = Nums1()
+ k.save(3)
+ k.save(4)
+ println(show1(k), gen1(k), gen1(n), k)
+ var a = Any2x1<Bool>()
+ a.save(true)
+ println(gen1(a), a)
+ val all: List<Repo1<String>> = [n, Loud1()]
+ for (r in all) println(r.label(), r, r.pick("p", "q"))
+ val r: Repo1<Int> = Nums1()
+ println(r is Nums1, r.pick(1, 2))
+ when (r) { is Nums1 -> println("nums")
+  else -> println("?") } }
+
+// iface
+interface Src2<T> { fun all(): List<T>
+ fun size2(): Int = all().size }
+abstract class Base2<T>(var one: T) : Src2<T> { fun all(): List<T> = [one.clone()] }
+class S2(x: String) : Base2<String>(x), Named2 { fun name(): String = one }
+class I2 : Base2<Int>(5) { override fun all(): List<Int> = [one, one]
+ fun compareTo(o: I2): Int = one - o.one }
+interface Named2 { fun name(): String }
+fun total2(s: Src2<Int>): Int = s.all().sum()
+fun part2() { println(total2(I2()), I2().size2(), S2("q").all(), S2("q").name())
+ val n: Named2 = S2("zz")
+ println(n.name(), I2() < I2(), S2("a") == S2("a"))
+ val s: Src2<String> = S2("k")
+ println(s.all(), s) }
+
+// nested
+class Node3<T>(value: T, next: Node3<T>?)
+class Two3<K, V>(k: K, v: V)
+class Rev3<K, V>(k: K, v: V) : Two3<V, K>(v, k) { fun swap(): (K, V) = (v.clone(), k.clone()) }
+fun part3() { val r = Rev3(1, "a")
+ println(r)
+ val t: Two3<String, Int> = r
+ println(t.k, t.v) }
+
+// iface-scalar
+interface Cmp4<T> { fun less(a: T, b: T): Bool
+ fun both(a: T, b: T): Bool = less(a, b) || less(b, a)
+ mut fun eat(mut x: T) }
+class A4 : Cmp4<Int> { fun less(a: Int, b: Int): Bool = a < b
+ mut fun eat(mut x: Int) { x += 1 } }
+class F4 : Cmp4<String> { fun less(a: String, b: String): Bool = a < b
+ mut fun eat(mut x: String) { x += "!" } }
+fun <T> use4(c: Cmp4<T>, x: T, y: T): Bool = c.less(x, y)
+fun part4() { println(use4(A4(), 1, 2), use4(F4(), "b", "a"), A4().both(1, 1))
+ var c: Cmp4<Int> = A4()
+ var n = 5
+ c.eat(mut n)
+ println(n, c.less(2, 1)) }
+
+fun main() {
+    println("-- filling in the type of a generic parent")
+    part1()
+    println("-- iface")
+    part2()
+    println("-- nested")
+    part3()
+    println("-- iface-scalar")
+    part4()
+}

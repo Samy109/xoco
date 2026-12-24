@@ -1,0 +1,96 @@
+class NotFound(val name: String)
+class TooBig(val size: Int)
+
+fun find(name: String): Int throws NotFound, TooBig {
+    if (name == "") throw NotFound(name)
+    if (name.size > 5) throw TooBig(name.size)
+    return name.size
+}
+
+fun twice(name: String): Int throws TooBig, NotFound, String {
+    if (name == "x") throw "no x"
+    return try find(name) * 2
+}
+
+fun show(name: String) {
+    try {
+        println(twice(name))
+    } catch (e: NotFound) {
+        println("not found")
+    } catch (e: TooBig) {
+        println("too big: ${e.size}")
+    } catch (e: String) {
+        println("text: $e")
+    }
+}
+
+class Report(val rows: Int) {
+    val total: Int by lazy {
+        println("working it out")
+        rows * 100
+    }
+}
+
+class Point(val x: Int, val y: Int) {
+    var note = ""
+
+    constructor(text: String) : this(text.size, 0) {
+        note = "from $text"
+        println("made with a body")
+    }
+}
+
+interface Shape {
+    val name: String
+    fun area(): Float
+    fun scaled(by: Float): Float { return area() * by }
+
+    static val SIDES = 4
+    static fun unit(): Shape = Square(1.0)
+}
+
+class Square(val side: Float) : Shape {
+    override val name: String get() = "square"
+    override fun area(): Float = side * side
+}
+
+class Loud(val inner: Square) : Shape by inner {
+    override val name: String get() = "LOUD " + inner.name
+}
+
+fun numbers(upTo: Int): Channel<Int> {
+    var a = 1
+    while (a < upTo) {
+        yield a
+        a *= 2
+    }
+}
+
+
+fun main() {
+    show("abc")
+    show("")
+    show("abcdefgh")
+    show("x")
+    val r = Report(3)
+    println(r.total)
+    println(r.total)
+    val p = Point("hello")
+    println("${p.x} ${p.note}")
+    println(Shape.unit().area())
+    println(Shape.SIDES)
+    println(Loud(Square(3.0)).area())
+    println(Loud(Square(3.0)).name)
+    val k = 2.5
+    val s = object : Shape {
+        val twice = k * 2.0
+        override val name: String get() = "nameless"
+        override fun area(): Float {
+            if (k > 100.0) return 0.0
+            return twice
+        }
+    }
+    println("${s.name} ${s.area()} ${s.scaled(2.0)}")
+    for (n in numbers(100)) print("$n ")
+    println()
+}

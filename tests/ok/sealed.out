@@ -1,0 +1,24 @@
+-- is on interfaces
+rex paddles rex woof
+no fly
+tom sinks
+no fly
+don floats don quack
+don flies 0
+fish 1 false
+d2 floats true
+d2 flies 0
+r paddles false
+m flies 1
+m floats
+-- sealed
+circle 1.0 3.0 1.0
+square 4.0 2.0
+dot 0.0 0.0
+4 3
+-- gensealed
+2 2
+-- family
+["k", "x", "y"]
+99 Boss4(hp=99)
+100

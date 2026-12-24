@@ -1,0 +1,5 @@
+# Rust's bundled linker: faster than link.exe, and it does not stall on PDB files.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+# Nothing to install first: the programs also start on a computer without the Visual C++ files.
+rustflags = ["-C", "target-feature=+crt-static"]
