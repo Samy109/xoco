@@ -180,7 +180,7 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
             }
             if !l.used {
                 out.diags.push(Diag::warning("unused", l.span, format!("`{}` is never used", l.name)).help(format!("remove it, or call it `_{}` to keep it", l.name)));
-            } else if l.mutable && !mutated.contains(&i) {
+            } else if l.mutable && !mutated.contains(&i) && !typed_first(&out.files[l.span.file as usize].text, l.span.lo as usize) {
                 out.diags.push(Diag::warning("needless-var", l.span, format!("`{}` never changes", l.name)).help("declare it with `val`"));
             }
         }
@@ -192,6 +192,12 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
     }
     out.diags.sort_by_key(|d| (d.sev == Severity::Error, d.span.file, d.span.lo));
     Ok(out)
+}
+
+/// `int age = 5`, which asks for no choice between `val` and `var`.
+fn typed_first(text: &str, name: usize) -> bool {
+    let line = text[..name].trim_end();
+    line.ends_with(['>', '?']) || line.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !line.ends_with("var")
 }
 
 /// What to make out of a program.

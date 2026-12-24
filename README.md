@@ -6,7 +6,8 @@ old Mexican root of the word "chocolate": Java is coffee, Xoco is chocolate.
 - **Safe like Rust:** no null crashes, no data races, no use of values that are gone, and `when`
   must cover every case. No garbage collector.
 - **Structured like Java:** classes with inheritance, interfaces, enums, overloading,
-  `private`, `throws`. Where the four languages disagree, Java wins.
+  `private`, `throws`. Write `fun size(): Int` or `int size()`, as you like. Where the four
+  languages disagree, Java wins.
 - **Quick to write like Python:** scripts, comprehensions, slices, no semicolons.
 - **Sweet like Kotlin:** `val`, `?.`, `?:`, string templates, lambdas, data classes,
   `sealed` classes, properties, `by lazy`, delegation.

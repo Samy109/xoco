@@ -356,7 +356,8 @@ impl Cx {
                     return t;
                 }
                 if self.marks.is_some() && matches!(n.as_str(), "Int" | "Float" | "Bool" | "Char" | "String" | "Unit" | "Nothing" | "Range" | "List" | "Set" | "Map" | "Shared" | "Task" | "Channel") {
-                    self.refer(t_span(n, t_at), Sym::Basic(n.clone()));
+                    // `boolean` is longer than `Bool`.
+                    self.refer(if args.is_empty() { t_at } else { t_span(n, t_at) }, Sym::Basic(n.clone()));
                 }
                 let (want, ty) = match n.as_str() {
                     "Int" => (0, Ty::Int),
@@ -398,11 +399,10 @@ impl Cx {
                         _ => {
                             let mut d = Diag::error("unknown-type", t.span, format!("there is no type called `{n}`"));
                             let java = match n.as_str() {
-                                "int" | "long" | "Integer" | "Long" | "i32" | "i64" => Some("Int"),
-                                "double" | "float" | "Double" | "f64" => Some("Float"),
-                                "boolean" | "Boolean" | "bool" => Some("Bool"),
+                                "Integer" | "Long" | "i32" | "i64" => Some("Int"),
+                                "Double" | "f64" => Some("Float"),
+                                "Boolean" | "bool" => Some("Bool"),
                                 "str" | "string" => Some("String"),
-                                "void" => Some("Unit"),
                                 "ArrayList" | "Array" | "Vec" | "list" => Some("List"),
                                 "HashMap" | "Dictionary" | "dict" => Some("Map"),
                                 "HashSet" => Some("Set"),

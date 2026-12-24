@@ -454,7 +454,7 @@ impl Owner<'_> {
             LocalKind::Let => d.note(l.span, "declared with `val`, which means it never changes").help(format!("declare it with `var {}`", l.name)),
             LocalKind::This => Diag::error("not-changeable", span, "this function changes its object, but does not say so")
                 .note(l.span, "this function only promises to read")
-                .help("mark it: `mut fun ...`"),
+                .help("mark it with `mut`: `mut fun ...`, or `mut void ...` if the type is in front"),
             LocalKind::Param => d.note(l.span, "the function only borrows this to read it").help(format!("ask to change the caller's value with `mut {}: {ty}`", l.name)),
             LocalKind::Loop => d.help(format!("write `for (mut {} in ...)` to change the items", l.name)),
             LocalKind::Pattern => d.help("write `when (mut ...)` to change the parts"),

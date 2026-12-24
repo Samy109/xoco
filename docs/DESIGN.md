@@ -99,6 +99,15 @@ nullable `T?`, classes, enums with data, interfaces.
 - Local types are inferred, including from later use (`var xs = []` then `xs.add(1)`).
 - No implicit conversions between numbers, except that an `Int` literal can be a `Float`.
 
+### Types in front
+
+`int size()`, `String name = "Ann"`, `(List<int> xs)` and `catch (String e)` mean the same as
+`fun size(): Int`, `var name: String = "Ann"`, `(xs: List<Int>)` and `catch (e: String)`. A value
+made this way can change unless it is `final`, as in Java. `void`, `boolean`, `int`, `long`, `double`,
+`float` and `char` are other names for `Unit`, `Bool`, `Int`, `Int`, `Float`, `Float` and `Char`, so
+an `int` has 64 bits here. `public` is allowed and changes nothing. Extension functions, `for (x in xs)`
+and properties with `get()` are only written the other way.
+
 ### Classes
 
 - A class extends at most one class and any number of interfaces: `class Dog(name: String) :

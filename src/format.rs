@@ -106,6 +106,9 @@ fn bits(s: &str) -> Vec<Bit<'_>> {
     out
 }
 
+/// Words that stand in front of a function: `static <T> T first(...)`.
+const FRONT: &[&str] = &["fun", "public", "private", "protected", "static", "final", "override", "abstract", "mut", "own"];
+
 /// Which `<` and `>` belong to types, as in `List<Int>`.
 fn angles(b: &[Bit]) -> Vec<bool> {
     let mut out = vec![false; b.len()];
@@ -113,7 +116,8 @@ fn angles(b: &[Bit]) -> Vec<bool> {
         if b[i] != Bit::Sym("<") || out[i] {
             continue;
         }
-        let named = matches!(&b[i - 1], Bit::Word(w) if *w == "fun" || w.starts_with(|c: char| c.is_uppercase())) || matches!((&b[i - 1], i.checked_sub(2).map(|j| &b[j])), (Bit::Word(_), Some(Bit::Word("fun" | "class" | "interface" | "typealias"))));
+        let starts = b[i - 1] == Bit::Line && matches!(b.get(i + 1), Some(Bit::Word(w)) if w.starts_with(|c: char| c.is_uppercase()));
+        let named = starts || matches!(&b[i - 1], Bit::Word(w) if FRONT.contains(w) || w.starts_with(|c: char| c.is_uppercase())) || matches!((&b[i - 1], i.checked_sub(2).map(|j| &b[j])), (Bit::Word(_), Some(Bit::Word("fun" | "class" | "interface" | "typealias"))));
         // `make<Int>()`
         let (mut deep, mut k, mut marks) = (0i32, i, vec![]);
         while k < b.len() {
@@ -210,13 +214,16 @@ pub fn format_with(src: &str, width: usize) -> String {
             // The parts of `/* */` keep their own shape.
             out.push_str(&" ".repeat((depth_before + extra) * width));
             hangs = false;
-            in_head = matches!(x, Bit::Word("class" | "interface" | "object" | "enum" | "data" | "abstract" | "sealed" | "private" | "final" | "fun"));
+            in_head = matches!(x, Bit::Word("class" | "interface" | "object" | "enum" | "data" | "abstract" | "sealed" | "private" | "public" | "final" | "fun"));
             head = if let Bit::Word(w) = x { w } else { "" };
         } else if gap(&b, &angle, i, &open, head) {
             out.push(' ');
         }
         if let (Bit::Word(w @ ("class" | "interface" | "object" | "fun" | "val" | "var")), true) = (x, in_head || fresh) {
-            head = w;
+            // `class Dog(var name: String) : Animal(name)` is still about the class.
+            if !(matches!(head, "class" | "object") && matches!(*w, "val" | "var")) {
+                head = w;
+            }
         }
         fresh = false;
         match x {
@@ -267,7 +274,7 @@ fn gap(b: &[Bit], angle: &[bool], i: usize, open: &[(bool, bool)], head: &str) -
     let typed = |j: usize| angle[j];
     match (p, x) {
         (_, Bit::Comment(_)) | (Bit::Comment(_), _) => true,
-        _ if typed(i) && *x == Bit::Sym("<") => matches!(p, Bit::Word("fun")),
+        _ if typed(i) && *x == Bit::Sym("<") => matches!(p, Bit::Word(w) if FRONT.contains(w)),
         _ if typed(i) => false,
         _ if typed(i - 1) && *p == Bit::Sym("<") => false,
         (Bit::Sym(">"), Bit::Word(_)) if typed(i - 1) => true,
@@ -306,6 +313,10 @@ mod tests {
             ("val s = \"a ${ x+1 }  b\" // hi", "val s = \"a ${ x+1 }  b\" // hi\n"),
             ("val f = xs\n.map{it*2}\n.filter{ x->x>2 }", "val f = xs\n    .map { it * 2 }\n    .filter { x -> x > 2 }\n"),
             ("when(x){\n1->a()\nelse->{\nb()\n}\n}", "when (x) {\n    1 -> a()\n    else -> {\n        b()\n    }\n}\n"),
+            ("void add( int n,List<int>xs ){\nint? a=5;\n}", "void add(int n, List<int> xs) {\n    int? a = 5;\n}\n"),
+            ("class Box<T>(T item){\n<R>R open((T)->R how){}\nstatic <A>A id(own A a)=a\n}", "class Box<T>(T item) {\n    <R> R open((T) -> R how) {}\n    static <A> A id(own A a) = a\n}\n"),
+            ("class Dog(var name:String):Animal(name){\nval a :Int=1\n}", "class Dog(var name: String) : Animal(name) {\n    val a: Int = 1\n}\n"),
+            ("public class Dog(String name):Animal(name){}", "public class Dog(String name) : Animal(name) {}\n"),
             ("fun <T:Comparable>top(xs:List<T>):T?=xs.max()", "fun <T: Comparable> top(xs: List<T>): T? = xs.max()\n"),
         ];
         for (a, b) in all {

@@ -80,3 +80,33 @@ fun main() { var t = "a"
 interface Box { fun <R> open(f: (Int) -> R): R }
 class A : Box { override fun open(f: (Int) -> Int): Int = f(1) }
 fun main() { println(A()) }
+//# not-changeable ~ mut void
+class Up(String n) { int x = 0; void up() { this.x += 1; } }
+void main() { var a = Up("b"); a.up(); println(a.x); }
+//# type-mismatch ~ expected `Bool`, found `Int`
+boolean ok = 3;
+println(ok)
+//# type-mismatch ~ expected `Int`, found `String`
+int f() { return "a"; }
+println(f())
+//# syntax ~ a variable needs a starting value
+int x;
+println(1)
+//# syntax ~ not both
+int f(): Int { return 1; }
+println(f())
+//# syntax ~ parameter `x` needs a type
+fun f(x Int) { }
+f(1)
+//# not-changeable ~ `x` cannot be changed here
+final int x = 5;
+x = 6
+println(x)
+//# syntax ~ for (s in items)
+for (String s : ["a"]) { println(s) }
+//# static-var ~ cannot change
+class A { static int count = 0; }
+println(1)
+//# unknown-type ~ did you mean `String`
+Strin s = "a";
+println(s)

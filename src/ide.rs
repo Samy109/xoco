@@ -424,7 +424,10 @@ impl Front {
         let text = &self.file(file).text;
         let mut found: HashMap<Span, Sym> = HashMap::new();
         let mut put = |at: Span, s: Sym| {
-            if at.file == file && text.get(at.lo as usize..at.hi as usize) == Some(&self.name(&s)) {
+            let (here, name) = (text.get(at.lo as usize..at.hi as usize), self.name(&s));
+            // `boolean` is another name for `Bool`.
+            let other = matches!(s, Sym::Basic(_)) && crate::parser::SIMPLE.iter().any(|x| Some(x.0) == here && x.1 == name);
+            if at.file == file && (here == Some(&name) || other) {
                 found.insert(at, s);
             }
         };
@@ -1307,7 +1310,7 @@ pub fn place(text: &str, at: usize) -> Place {
     }
     let fresh = text[..at].trim_end_matches([' ', '\t']).ends_with(['\n', '{', '}', ';']) || text[..at].trim().is_empty();
     let last = toks.iter().rev().find(|t| t.tok != Tok::Eof).map(|t| &t.tok);
-    let modifiers = |t: &Tok| matches!(t, Tok::Kw("private" | "static" | "mut" | "own")) || matches!(t, Tok::Ident(s) if matches!(s.as_str(), "override" | "abstract" | "protected" | "sealed" | "data" | "final" | "open" | "infix"));
+    let modifiers = |t: &Tok| matches!(t, Tok::Kw("private" | "static" | "mut" | "own")) || matches!(t, Tok::Ident(s) if matches!(s.as_str(), "override" | "abstract" | "protected" | "sealed" | "data" | "final" | "open" | "public" | "infix"));
     let begins = fresh || matches!(last, Some(t) if modifiers(t)) && !matches!(open.last(), Some(&"("));
     match open.last().copied() {
         None if begins => Place::Top,
@@ -1351,7 +1354,7 @@ pub fn call_around(text: &str, at: usize) -> Option<(usize, usize, usize)> {
                 j = j.checked_sub(1)?;
             }
             if let Tok::Ident(_) = toks[j].tok {
-                if j > 0 && toks[j - 1].tok == Tok::Kw("fun") {
+                if j > 0 && (toks[j - 1].tok == Tok::Kw("fun") || matches!(toks[j - 1].tok, Tok::Ident(_)) && !toks[j].nl) {
                     return None;
                 }
                 return Some((start + toks[j].span.lo as usize, start + toks[j].span.hi as usize, n));

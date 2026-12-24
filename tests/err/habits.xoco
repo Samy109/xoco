@@ -1,10 +1,6 @@
 //# syntax ~ val x
 let x = 5
 print(x)
-//# syntax ~ val name: String
-String name = "Bob";
-//# syntax ~ val n: Int
-int n = 5;
 //# syntax ~ start with `fun`
 def add(a, b):
     return a + b
@@ -33,7 +29,7 @@ println(len([1]))
 //# unknown-name ~ `true`
 println(True)
 //# unknown-type ~ Int
-fun f(x: int) { println(x) }
+fun f(x: Integer) { println(x) }
 fun main() { f(1) }
 //# unknown-name ~ total
 val total = 3

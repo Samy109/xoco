@@ -138,6 +138,42 @@ fun main() {
 0 6
 ```
 
+### If you know Java
+
+You can also put the type in front of the name, as in Java. Both ways mean the same, and you can mix
+them:
+
+```xoco
+class Counter(String name) {
+    int count = 0;
+
+    mut void add(int amount) {
+        this.count += amount;
+    }
+
+    boolean empty() {
+        return this.count == 0;
+    }
+}
+
+void main() {
+    Counter c = Counter("apples");
+    println(c.empty());
+    c.add(3);
+    println(c.name + ": " + c.count);
+}
+```
+```text
+true
+apples: 3
+```
+
+`void` means "gives nothing back". `int` and `long` are other names for `Int`, `double` and `float`
+for `Float`, `boolean` for `Bool`, and `char` for `Char`. A variable made this way can change, unless
+you write `final` in front.
+
+`mut` is the one new word: it marks a function that changes its object. Chapter 8 says more about it.
+
 ## 6. Lists, maps and sets
 
 ```xoco
