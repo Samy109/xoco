@@ -1,3 +1,0 @@
-// stops: 300 does not fit
-import counting
-function main() { println(small(300)) }

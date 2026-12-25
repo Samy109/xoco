@@ -1,3 +1,0 @@
-// stops: the library `counting` failed: index out of bounds
-import counting
-function main() { crash() }

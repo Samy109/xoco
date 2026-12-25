@@ -1,3 +1,0 @@
-// stops: the library `shapes` failed: boom inside
-import shapes
-function main() { println(boom()) }

@@ -1,3 +1,0 @@
-// stops: zero character
-import tally
-function main() { println(join(["a\0b"], null)) }

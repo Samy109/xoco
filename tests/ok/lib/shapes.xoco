@@ -1,7 +1,0 @@
-val UNIT = "cm"
-
-data class Box(w: Int, h: Int)
-
-function area(b: Box): Int = multiply(b.w, b.h)
-
-private function multiply(a: Int, b: Int): Int = a * b

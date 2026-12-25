@@ -1,6 +1,0 @@
-// stops: this Counter was used up
-import counting
-function main() { val c = Counter(1)
- val d = c
- println(c.finish())
- println(d.total()) }

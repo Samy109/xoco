@@ -94,10 +94,6 @@ assistant (Claude), directed by one person. The limits we know of are at the end
 
 ## Work on it
 
-`cargo test` runs everything: the programs in `tests/ok`, the examples, the mistakes in `tests/err`,
-and every code block of the README and *Learn Xoco*. The compiler itself has no dependencies.
-[notes](notes/) has two small tools that look for crashes.
-
 ## License
 
 [MIT](LICENSE)
