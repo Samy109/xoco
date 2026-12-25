@@ -1,17 +1,17 @@
 interface Shape {
-    fun area(): Float
-    fun name(): String = "shape"
-    fun describe(): String = "${name()} with area ${area().format(1)}"
+    function area(): Float
+    function name(): String = "shape"
+    function describe(): String = "${name()} with area ${area().format(1)}"
 }
 
 data class Circle(radius: Float) : Shape {
-    fun area(): Float = 3.14159 * radius * radius
-    fun name(): String = "circle"
+    function area(): Float = 3.14159 * radius * radius
+    function name(): String = "circle"
 }
 
 class Square(var side: Float) : Shape {
-    fun area(): Float = side * side
-    mut fun grow(by: Float) { side += by }
+    function area(): Float = side * side
+    mutate function grow(by: Float) { side += by }
 }
 
 enum Expr {
@@ -20,7 +20,7 @@ enum Expr {
     Mul(left: Expr, right: Expr)
     Neg(inner: Expr)
 
-    fun eval(): Int = when (this) {
+    function eval(): Int = when (this) {
         Num(n) -> n
         Add(Num(0), r) -> r.eval()
         Add(l, r) -> l.eval() + r.eval()
@@ -32,42 +32,42 @@ enum Expr {
 class Account(owner: String, private var balance: Float = 0.0) {
     var history: List<String> = ["opened by $owner"]
 
-    static fun open(owner: String): Account = Account(owner)
+    static function open(owner: String): Account = Account(owner)
 
-    mut fun deposit(amount: Float) {
+    mutate function deposit(amount: Float) {
         balance += amount
         history.add("deposit $amount")
     }
-    mut fun withdraw(amount: Float) throws BankError {
+    mutate function withdraw(amount: Float) throws BankError {
         if (amount > balance) throw BankError.TooLittle(balance)
         balance -= amount
     }
-    fun total(): Float = balance
+    function total(): Float = balance
 }
 
 enum BankError { TooLittle(have: Float), Closed }
 
 data class Vec2(x: Float, y: Float) {
-    fun plus(o: Vec2): Vec2 = Vec2(x + o.x, y + o.y)
-    fun times(k: Float): Vec2 = Vec2(x * k, y * k)
-    fun toString(): String = "<$x, $y>"
+    function plus(o: Vec2): Vec2 = Vec2(x + o.x, y + o.y)
+    function times(k: Float): Vec2 = Vec2(x * k, y * k)
+    function toString(): String = "<$x, $y>"
 }
 
 class Node(value: Int, var next: Node? = null)
 
 class Stack<T> {
     var items: List<T> = []
-    mut fun push(own item: T) { items.add(item) }
-    mut fun pop(): T? = items.removeLast()
-    fun size(): Int = items.size
+    mutate function push(own item: T) { items.add(item) }
+    mutate function pop(): T? = items.removeLast()
+    function size(): Int = items.size
 }
 
 enum Level { Low, Mid, High }
 
-fun String.shout(): String = uppercaseOf(this) + "!"
-fun uppercaseOf(s: String): String = s.uppercase()
+function String.shout(): String = uppercaseOf(this) + "!"
+function uppercaseOf(s: String): String = s.uppercase()
 
-fun <T: Comparable> biggest(xs: List<T>): T? {
+function <T: Comparable> biggest(xs: List<T>): T? {
     var best: T? = null
     for (x in xs) {
         if (best == null || x > best) best = x.clone()
@@ -75,9 +75,9 @@ fun <T: Comparable> biggest(xs: List<T>): T? {
     return best
 }
 
-fun total(shapes: List<Shape>): Float = shapes.sumOf { it.area() }
+function total(shapes: List<Shape>): Float = shapes.sumOf { it.area() }
 
-fun tryPay(mut a: Account, amount: Float): String {
+function tryPay(mutate a: Account, amount: Float): String {
     return try {
         a.withdraw(amount)
         "paid"
@@ -89,7 +89,7 @@ fun tryPay(mut a: Account, amount: Float): String {
     }
 }
 
-fun main() {
+function main() {
     val shapes: List<Shape> = [Circle(1.0), Square(2.0)]
     for (s in shapes) println(s.describe())
     println(total(shapes))
@@ -112,8 +112,8 @@ fun main() {
 
     var acc = Account.open("Zed")
     acc.deposit(10.0)
-    println(tryPay(mut acc, 4.0))
-    println(tryPay(mut acc, 40.0))
+    println(tryPay(mutate acc, 4.0))
+    println(tryPay(mutate acc, 40.0))
     println(acc.total())
     println(acc.history)
 

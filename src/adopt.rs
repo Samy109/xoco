@@ -12,8 +12,8 @@ const ELSE: &str = "they use something that has no place in Xoco";
 const OTHER: &str = "they use a type of another library";
 const STREAM: &str = "they write to a stream";
 
-const WORDS: [&str; 34] = [
-    "fun", "val", "var", "class", "enum", "interface", "if", "else", "when", "for", "while", "in", "return", "break", "continue", "true",
+const WORDS: [&str; 36] = [
+    "fun", "function", "mutate", "val", "var", "class", "enum", "interface", "if", "else", "when", "for", "while", "in", "return", "break", "continue", "true",
     "false", "null", "this", "throw", "throws", "try", "catch", "mut", "own", "static", "private", "import", "is", "super", "abstract", "final", "native", "test",
 ];
 const TAKEN: [&str; 18] = [
@@ -82,7 +82,7 @@ struct Back {
 struct Fun {
     key: String,
     name: String,
-    /// `fun`, `static fun`, `constructor` ...
+    /// `function`, `static function`, `constructor` ...
     head: String,
     params: Vec<(String, String)>,
     ret: String,
@@ -1514,11 +1514,16 @@ impl Page {
     }
 }
 
+/// `mutate function` as it is written today.
+fn today(words: &str) -> String {
+    words.split(' ').map(crate::lexer::spelled).collect::<Vec<_>>().join(" ")
+}
+
 impl Fun {
     fn write(&self, x: &mut Page, r: &mut Page, glue: &str, pad: &str) {
         let ps: Vec<String> = self.params.iter().map(|p| format!("{}: {}", p.0, p.1)).collect();
         let named = if self.head == "constructor" { String::new() } else { format!(" {}", self.name) };
-        x.put(&self.key, &format!("{}{pad}native {}{named}({}){}\n", self.docs, self.head, ps.join(", "), self.ret));
+        x.put(&self.key, &format!("{}{pad}native {}{named}({}){}\n", self.docs, today(&self.head), ps.iter().map(|p| today(p)).collect::<Vec<_>>().join(", "), self.ret));
         r.put(&self.key, &format!("pub fn {glue}{}\n", self.body));
     }
 }

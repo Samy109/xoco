@@ -34,9 +34,21 @@ const KEYWORDS: &[&str] = &[
     "import", "is",
 ];
 
+/// Two words have a short form from the first days of Xoco, which still works. Inside the compiler there is only that one.
+const LONG: [(&str, &str); 2] = [("function", "fun"), ("mutate", "mut")];
+
+pub fn short(w: &str) -> &str {
+    LONG.iter().find(|x| x.0 == w).map_or(w, |x| x.1)
+}
+
+/// How a word is written today.
+pub fn spelled(w: &str) -> &str {
+    LONG.iter().find(|x| x.1 == w).map_or(w, |x| x.0)
+}
+
 const SYMBOLS: &[&str] = &[
-    "..<", "?.", "?:", "!!", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<", "++", "--", "(",
-    ")", "[", "]", "{", "}", ",", ":", ";", ".", "+", "-", "*", "/", "%", "=", "<", ">", "!", "?", "&", "|", "^",
+    "..<", "<<=", "?.", "?:", "!!", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", "++", "--", "::", "(",
+    ")", "[", "]", "{", "}", ",", ":", ";", ".", "+", "-", "*", "/", "%", "=", "<", ">", "!", "?", "&", "|", "^", "~",
 ];
 
 pub struct Lexer<'a> {
@@ -60,6 +72,11 @@ pub fn lex(src: &str, file: u16) -> Res<Vec<Token>> {
 /// Lex the built-in declarations.
 pub fn lex_prelude(src: &str) -> Vec<Token> {
     Lexer { src, pos: 0, file: 0, internal: true }.run(false).expect("prelude lexes")
+}
+
+/// Lex a module that comes with Xoco, which may use what is hidden from others.
+pub fn lex_own(src: &str, file: u16) -> Vec<Token> {
+    Lexer { src, pos: 0, file, internal: true }.run(false).expect("own modules lex")
 }
 
 /// Lex compiler-made source, pinning every token to one place in the user's file.
@@ -134,7 +151,7 @@ impl Lexer<'_> {
                 self.number(after_dot)?
             } else if c.is_alphabetic() || c == '_' || (self.internal && c == '$') {
                 let w = self.take_while(|c| c.is_alphanumeric() || c == '_' || c == '$');
-                match KEYWORDS.iter().find(|k| **k == w) {
+                match KEYWORDS.iter().find(|k| **k == short(w)) {
                     Some(k) => Tok::Kw(k),
                     None => Tok::Ident(w.to_string()),
                 }

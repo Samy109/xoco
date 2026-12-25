@@ -13,12 +13,12 @@ public abstract class Account(String owner, private int start = 0) : Printable {
 
     abstract int monthlyFee();
 
-    public mut void deposit(int amount) {
+    public mutate void deposit(int amount) {
         this.balance += amount;
         this.history.add(amount);
     }
 
-    mut void withdraw(int amount) throws String {
+    mutate void withdraw(int amount) throws String {
         if (amount > this.balance) {
             throw "Not enough money, " + this.owner + "!";
         }
@@ -108,7 +108,7 @@ class Num(int n) {
 
 async int slow(int n) { return n * 10; }
 
-void bump(mut List<int> xs, own String word) { xs.add(word.size); }
+void bump(mutate List<int> xs, own String word) { xs.add(word.size); }
 
 test "types in front" { assert(twice(4) == 8); }
 
@@ -145,7 +145,7 @@ void main() {
     while (!done) done = true;
     println("$done $y $c");
     List<int> xs = [];
-    bump(mut xs, own "four");
+    bump(mutate xs, own "four");
     println(xs);
     Box<int> box = Box(5);
     String text = box.open({ "<$it>" });
@@ -155,4 +155,9 @@ void main() {
     println(both(1, true));
     val old: Int = 3
     println(old + 1);
+    println(Tag("last").word + Pair2(1).b);
 }
+
+// `final` in front of the last value between the parentheses
+class Tag(final String word) {}
+class Pair2(int a, private final String c = "x", final String b = "two") {}

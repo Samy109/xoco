@@ -1,115 +1,115 @@
 //# inheritance ~ class SortedBox<T> : Box<T>()
 class Box<T>(x: T)
 class Pair2<T, U>(x: T, y: U) : Box<T>(x)
-fun main() { println(1) }
+function main() { println(1) }
 //# signature
-abstract class Box<T> { abstract fun f(x: T): T }
-class B : Box<Int>() { override fun f(x: String): String = x }
-fun main() { println(1) }
+abstract class Box<T> { abstract function f(x: T): T }
+class B : Box<Int>() { override function f(x: String): String = x }
+function main() { println(1) }
 //# type-mismatch
 class Box<T>(var x: T)
 class B : Box<Int>(1)
 class C : Box<String>("a")
-fun main() { val xs = [B(), C()]
+function main() { val xs = [B(), C()]
  println(xs) }
 //# type-mismatch ~ give each its own `catch`
 class A(x: Int)
 class B(x: Int)
-fun f() throws A { throw A(1) }
-fun g() throws B { throw B(1) }
-fun main() { try { f()
+function f() throws A { throw A(1) }
+function g() throws B { throw B(1) }
+function main() { try { f()
   g() } catch (e) { println("x") } }
 //# unhandled-error ~ add `throws A`
 class A(x: Int)
-fun f() throws A { throw A(1) }
-fun g() { try { f() } finally { println("x") } }
-fun main() { g() }
+function f() throws A { throw A(1) }
+function g() { try { f() } finally { println("x") } }
+function main() { g() }
 //# use-after-move
 class Item(n: Int)
-fun eat(own i: Item) { println(i.n) }
-fun main() { val it2 = Item(1)
+function eat(own i: Item) { println(i.n) }
+function main() { val it2 = Item(1)
  try { eat(own it2) } finally { println(it2.n) } }
 //# private ~ use `Temp.celsius(...)`
-class Temp private(c: Float) { static fun celsius(c: Float): Temp = Temp(c) }
-fun main() { println(Temp(3.0)) }
+class Temp private(c: Float) { static function celsius(c: Float): Temp = Temp(c) }
+function main() { println(Temp(3.0)) }
 //# static-var ~ `Shared`
 object C { var x = 1 }
-fun main() { println(C.x) }
+function main() { println(C.x) }
 //# private ~ without the parentheses
 object C { val x = 1 }
-fun main() { println(C()) }
+function main() { println(C()) }
 //# not-changeable
 class P { var age: Int = 0 set(v) { field = v } }
-fun main() { val p = P()
+function main() { val p = P()
  p.age = 3
  println(p.age) }
 //# syntax ~ set(value)
 class A { var n: Int = 0 get() = field }
-fun main() { println(A().n) }
+function main() { println(A().n) }
 //# private
 class A { private var n: Int = 0 set(v) { field = v }
- mut fun go() { n = 3
+ mutate function go() { n = 3
   println(n) } }
-fun main() { var a = A()
+function main() { var a = A()
  a.go()
  a.n = 4 }
 //# missing-case ~ Sq
-sealed class Shape { abstract fun area(): Float }
-class Circle(r: Float) : Shape() { override fun area(): Float = r * r * 3.0 }
-class Sq(s: Float) : Shape() { override fun area(): Float = s * s }
-fun f(s: Shape): Int = when (s) { is Circle -> 1 }
-fun main() { println(f(Sq(1.0))) }
+sealed class Shape { abstract function area(): Float }
+class Circle(r: Float) : Shape() { override function area(): Float = r * r * 3.0 }
+class Sq(s: Float) : Shape() { override function area(): Float = s * s }
+function f(s: Shape): Int = when (s) { is Circle -> 1 }
+function main() { println(f(Sq(1.0))) }
 //# missing-case ~ A(false)
 sealed interface R {}
 class A(ok: Bool) : R
 class B : R
-fun f(s: R): Int = when (s) { A(true) -> 1
+function f(s: R): Int = when (s) { A(true) -> 1
  is B -> 2 }
-fun main() { println(f(B())) }
+function main() { println(f(B())) }
 //# type-mismatch ~ no class in this program is both
 interface A {}
 interface B {}
 class X : A
 class Y : B
-fun main() { val a: A = X()
+function main() { val a: A = X()
  println(a is B) }
 //# type-mismatch
-interface R { fun run(x: Int): Int }
-fun main() { val r: R = { "a" }
+interface R { function run(x: Int): Int }
+function main() { val r: R = { "a" }
  println(r.run(1)) }
 //# syntax ~ when (value)
-fun main() { val s = switch (3) { 1 -> 2 } }
+function main() { val s = switch (3) { 1 -> 2 } }
 //# not-in-loop ~ in front of the loop
-fun main() { a: for (i in 1..2) { break b } }
+function main() { a: for (i in 1..2) { break b } }
 //# not-in-loop
-fun main() { for (i in 1..2) { [1].forEach { break } } }
+function main() { for (i in 1..2) { [1].forEach { break } } }
 //# duplicate
-fun f(a: Int): Int = a
-fun f(b: Int): Int = b
-fun main() { println(1) }
+function f(a: Int): Int = a
+function f(b: Int): Int = b
+function main() { println(1) }
 //# argument-count ~ `g(Int)` and `g(String)`
-fun g(a: Int): Int = a
-fun g(a: String): Int = 1
-fun main() { println(g(true)) }
+function g(a: Int): Int = a
+function g(a: String): Int = 1
+function main() { println(g(true)) }
 //# inheritance ~ remove `final`
 final class A(x: Int)
 class B : A(1)
-fun main() { println(1) }
+function main() { println(1) }
 //# inheritance
-class C { final fun f(): Int = 1 }
-class D : C() { override fun f(): Int = 2 }
-fun main() { println(1) }
+class C { final function f(): Int = 1 }
+class D : C() { override function f(): Int = 2 }
+function main() { println(1) }
 //# syntax ~ what each one takes
 class A
-fun f() throws A { throw A() }
-fun main() { try { f() } catch (e) { println(1) } catch (e: A) { println(2) } }
+function f() throws A { throw A() }
+function main() { try { f() } catch (e) { println(1) } catch (e: A) { println(2) } }
 //# warning needless-try
 class A
 class B
-fun f() throws A { throw A() }
-fun main() { try { f() } catch (e: A) { println(1) } catch (e: B) { println(2) } }
+function f() throws A { throw A() }
+function main() { try { f() } catch (e: A) { println(1) } catch (e: B) { println(2) } }
 //# argument-count
 enum P(mass: Float) { Earth(1.0), Mars }
-fun main() { println(P.Mars.mass) }
+function main() { println(P.Mars.mass) }
 //# unknown-name ~ spawn
-fun main() { val t = async { 5 } }
+function main() { val t = async { 5 } }

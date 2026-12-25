@@ -1,0 +1,167 @@
+// `import time`: days and clocks.
+
+/// The seven days of the week.
+enum Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+/// Does this year have a 29th of February?
+function isLeapYear(year: Int): Bool = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+
+/// How many days a month has, from 28 to 31.
+function daysInMonth(year: Int, month: Int): Int = when (month) {
+    2 -> if (isLeapYear(year)) 29 else 28
+    4, 6, 9, 11 -> 30
+    else -> 31
+}
+
+private function two(n: Int): String = n.toString().padStart(2, "0")
+
+/// How often `b` fits into `a`, rounded down, also below zero.
+private function into(a: Int, b: Int): Int = if (a >= 0) a / b else -((b - 1 - a) / b)
+
+/// Days since the start of 1970, counted in blocks of 400 years.
+private function count(year: Int, month: Int, day: Int): Int {
+    val y = if (month <= 2) year - 1 else year
+    val era = into(y, 400)
+    val inEra = y - era * 400
+    val inYear = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
+    return era * 146097 + inEra * 365 + inEra / 4 - inEra / 100 + inYear - 719468
+}
+
+private function dateOf(days: Int): Date {
+    val z = days + 719468
+    val era = into(z, 146097)
+    val inEra = z - era * 146097
+    val year = (inEra - inEra / 1460 + inEra / 36524 - inEra / 146096) / 365
+    val inYear = inEra - (365 * year + year / 4 - year / 100)
+    val m = (5 * inYear + 2) / 153
+    val month = if (m < 10) m + 3 else m - 9
+    return Date(year + era * 400 + (if (month <= 2) 1 else 0), month, inYear - (153 * m + 2) / 5 + 1)
+}
+
+private function dateTimeOf(seconds: Int): DateTime {
+    val days = into(seconds, 86400)
+    val rest = seconds - days * 86400
+    return DateTime(dateOf(days), rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+private function number(text: String, low: Int, high: Int): Int? {
+    if (text.isEmpty() || !text.all { it.isDigit() }) return null
+    val n = text.toInt() ?: return null
+    return if (n >= low && n <= high) n else null
+}
+
+/// A day in the calendar.
+class Date(val year: Int, val month: Int, val day: Int) : Comparable {
+    init {
+        assert(month >= 1 && month <= 12, "there is no month $month")
+        assert(day >= 1 && day <= daysInMonth(year, month), "month $month of $year has no day $day")
+    }
+
+    /// The date of today, where this computer is.
+    static function today(): Date = DateTime.now().date
+
+    /// Reads `2026-12-24`, and gives `null` if that is not a date.
+    static function parse(text: String): Date? {
+        val parts = text.trim().split("-")
+        if (parts.size != 3) return null
+        val y = number(parts[0], 0, 999999) ?: return null
+        val m = number(parts[1], 1, 12) ?: return null
+        val d = number(parts[2], 1, daysInMonth(y, m)) ?: return null
+        return Date(y, m, d)
+    }
+
+    /// The day of the week.
+    function weekday(): Weekday {
+        val n = count(year, month, day) + 3
+        return Weekday.values()[n - into(n, 7) * 7]
+    }
+
+    /// 1 for the first of January.
+    function dayOfYear(): Int = count(year, month, day) - count(year, 1, 1) + 1
+
+    /// Does its year have a 29th of February?
+    function isLeapYear(): Bool = daysInMonth(year, 2) == 29
+
+    /// The day that comes so many days later, or earlier with a number below zero.
+    function plusDays(days: Int): Date = dateOf(count(year, month, day) + days)
+
+    /// The same day in another month, or the last one if that month is shorter.
+    function plusMonths(months: Int): Date {
+        val all = year * 12 + month - 1 + months
+        val y = into(all, 12)
+        val m = all - y * 12 + 1
+        return Date(y, m, min(day, daysInMonth(y, m)))
+    }
+
+    /// The same day in another year.
+    function plusYears(years: Int): Date = plusMonths(years * 12)
+
+    /// How many days it takes from here to `other`.
+    function daysUntil(other: Date): Int = count(other.year, other.month, other.day) - count(year, month, day)
+
+    override function compareTo(other: Date): Int = other.daysUntil(this)
+
+    /// For example `format("dd.MM.yyyy")`.
+    function format(pattern: String): String = DateTime(this.clone(), 0, 0, 0).format(pattern)
+
+    override function toString(): String = year.toString().padStart(4, "0") + "-" + two(month) + "-" + two(day)
+}
+
+/// A day together with a time.
+class DateTime(val date: Date, val hour: Int = 0, val minute: Int = 0, val second: Int = 0) : Comparable {
+    init {
+        assert(hour >= 0 && hour < 24, "there is no hour $hour")
+        assert(minute >= 0 && minute < 60, "there is no minute $minute")
+        assert(second >= 0 && second < 60, "there is no second $second")
+    }
+
+    /// The time right now, where this computer is.
+    static function now(): DateTime {
+        val at = into($now(), 1000)
+        return dateTimeOf(at + $zone(at))
+    }
+
+    /// Reads `2026-12-24 18:30`, with or without seconds.
+    static function parse(text: String): DateTime? {
+        val parts = text.trim().replace("T", " ").split(" ")
+        if (parts.size != 2) return null
+        val date = Date.parse(parts[0]) ?: return null
+        val clock = parts[1].split(":")
+        if (clock.size < 2 || clock.size > 3) return null
+        val h = number(clock[0], 0, 23) ?: return null
+        val m = number(clock[1], 0, 59) ?: return null
+        val s = if (clock.size == 3) number(clock[2], 0, 59) ?: return null else 0
+        return DateTime(date, h, m, s)
+    }
+
+    private function total(): Int = count(date.year, date.month, date.day) * 86400 + hour * 3600 + minute * 60 + second
+
+    /// So many seconds later, or earlier with a number below zero.
+    function plusSeconds(seconds: Int): DateTime = dateTimeOf(total() + seconds)
+
+    /// So many minutes later.
+    function plusMinutes(minutes: Int): DateTime = plusSeconds(minutes * 60)
+
+    /// So many hours later.
+    function plusHours(hours: Int): DateTime = plusSeconds(hours * 3600)
+
+    /// The same time, so many days later.
+    function plusDays(days: Int): DateTime = plusSeconds(days * 86400)
+
+    /// How many seconds it takes from here to `other`.
+    function secondsUntil(other: DateTime): Int = other.total() - total()
+
+    override function compareTo(other: DateTime): Int = other.secondsUntil(this)
+
+    /// `yyyy`, `MM`, `dd`, `HH`, `mm` and `ss` are filled in, the rest stays as it is.
+    function format(pattern: String): String {
+        var out = pattern
+        for ((name, n) in [("MM", date.month), ("dd", date.day), ("HH", hour), ("mm", minute), ("ss", second)]) out = out.replace(name, two(n))
+        return out.replace("yyyy", date.year.toString().padStart(4, "0"))
+    }
+
+    override function toString(): String = date.toString() + " " + two(hour) + ":" + two(minute) + ":" + two(second)
+}
+
+/// Milliseconds since the start of 1970, for telling moments apart.
+function millis(): Int = $now()

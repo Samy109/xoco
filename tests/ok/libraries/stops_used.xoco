@@ -1,6 +1,6 @@
 // stops: this Counter was used up
 import counting
-fun main() { val c = Counter(1)
+function main() { val c = Counter(1)
  val d = c
  println(c.finish())
  println(d.total()) }

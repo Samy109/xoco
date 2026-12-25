@@ -196,7 +196,7 @@ pub struct Cx {
     /// What the last `throw` has to be turned into.
     sent: Ty,
     pub in_prelude: bool,
-    /// Read nullable variables at their full type (for assignment and `mut`).
+    /// Read nullable variables at their full type (for assignment and `mutate`).
     pub no_narrow: bool,
     /// Stand-ins for fields in `narrowed`: `this.left` has a number like a variable has.
     spots: HashMap<(LocalId, Vec<(AdtId, usize)>), LocalId>,
@@ -587,6 +587,7 @@ impl Cx {
             ifaces: vec![iface],
             helpers: vec![],
             methods: vec![method],
+            late: vec![],
             statics: vec![],
         })
     }
@@ -645,6 +646,9 @@ impl Cx {
                     m.classes[i].methods.extend(made);
                 }
             }
+        }
+        if !self.in_prelude {
+            m.enums.iter_mut().filter(|e| !e.name.s.contains(" or ")).for_each(knows_itself);
         }
         let first_adt = self.p.adts.len();
         for (i, d) in m.interfaces.iter().enumerate() {
@@ -762,17 +766,17 @@ impl Cx {
         for c in m.classes {
             let ctor = c.ctor.len();
             let v = vec![(c.name.s.rsplit('.').next().unwrap().to_string(), c.ctor.into_iter().chain(c.props).collect::<Vec<_>>(), ctor)];
-            bodies.push((id, v, c.ifaces, c.methods));
+            bodies.push((id, v, c.ifaces, c.methods, c.late));
             id += 1;
         }
         for e in m.enums {
             let v = e.variants.into_iter().map(|v| (v.name.s, v.fields.clone(), v.fields.len())).collect();
-            bodies.push((id, v, e.ifaces, e.methods));
+            bodies.push((id, v, e.ifaces, e.methods, vec![]));
             id += 1;
         }
         // Parents before children, which start as a copy of them.
         bodies.sort_by_key(|b| std::iter::successors(Some(b.0), |a| self.p.adts[*a].parent).count());
-        for (id, variants, ifaces, methods) in bodies {
+        for (id, variants, ifaces, methods, late) in bodies {
             self.fc.tscope = self.scope_of(&self.p.adts[id].tparams);
             let mut vs: Vec<VariantDef> = vec![];
             // Fields that say `override`.
@@ -805,10 +809,15 @@ impl Cx {
                         let span = old.span;
                         self.duplicate(&f.name, span);
                     }
-                    let ty = self.ty(f.ty.as_ref().unwrap());
+                    let mut ty = self.ty(f.ty.as_ref().unwrap());
+                    let held = !self.p.adts[id].is_enum && at >= ctor && f.init.is_none();
+                    if held {
+                        ty = Ty::Nullable(Box::new(ty));
+                    }
                     if f.is_override {
                         replaced.push(f.name.clone());
                     }
+                    let fs_name = f.name.s.clone();
                     fs.push(FieldDef {
                         name: f.name.s,
                         span: f.name.span,
@@ -817,7 +826,9 @@ impl Cx {
                         private: f.private,
                         protected: f.protected,
                         boxed: false,
-                        default: f.init,
+                        late: late.contains(&fs_name),
+                        held,
+                        default: if held { Some(ast::Expr { kind: EK::Null, span: f.name.span }) } else { f.init },
                         init: None,
                         from: id,
                         local: None,
@@ -886,7 +897,7 @@ impl Cx {
             let has = self.p.adts[id].methods.iter().any(|m| self.p.fns[*m].name == "compareTo");
             if let (Some(span), false) = (ordered, has) {
                 let d = Diag::error("missing-method", span, format!("`{}` does not say how to compare itself yet", self.p.adts[id].name))
-                    .help(format!("add `fun compareTo(other: {}): Int`, which is below zero when this one comes first", self.p.adts[id].name));
+                    .help(format!("add `function compareTo(other: {}): Int`, which is below zero when this one comes first", self.p.adts[id].name));
                 self.err(d);
             }
             self.fc.tscope.clear();
@@ -899,7 +910,7 @@ impl Cx {
                 self.exts.entry(name.s).or_default().push(id);
                 continue;
             }
-            // `fun area(r: Float)` next to `fun area(w: Float, h: Float)`
+            // `function area(r: Float)` next to `function area(w: Float, h: Float)`
             let old = match self.decls.get(&(name.span.file, name.s.clone())) {
                 Some(Decl::Fn(old)) if !self.in_prelude => Some(*old),
                 _ => None,
@@ -1014,7 +1025,7 @@ impl Cx {
                 if unfinished && !self.p.adts[id].is_abstract {
                     let d = Diag::error("missing-method", self.p.adts[id].span, format!("`{}` does not have its own `{name}` yet", self.p.adts[id].name))
                         .note(span, "every child class needs one")
-                        .help(format!("write `override fun {name}(...)`"));
+                        .help(format!("write `override function {name}(...)`"));
                     self.err(d);
                 }
                 self.p.adts[id].methods.push(m);
@@ -1056,6 +1067,10 @@ impl Cx {
             let (name, span) = (f.name.clone(), f.span);
             let above = |a: AdtId| self.p.adts[a].methods.iter().copied().find(|x| self.p.fns[*x].name == name && !self.p.fns[*x].private);
             let Some(old) = self.p.adts[id].parent.and_then(above) else {
+                // What every class can say about itself.
+                if matches!(name.as_str(), "toString" | "equals" | "hashCode" | "compareTo") {
+                    continue;
+                }
                 let known = self.p.adts[id].ifaces.iter().any(|(i, _)| self.p.ifaces[*i].methods.iter().any(|x| self.p.fns[*x].name == name));
                 if !known {
                     let mut names: Vec<&str> = vec![];
@@ -1094,7 +1109,7 @@ impl Cx {
                 && a.throws.as_ref().map(|t| self.zonk(t)) == b.throws.as_ref().map(of);
             if !same {
                 let d = Diag::error("signature", span, format!("`{name}` does not match the function it overrides"))
-                    .note(b.span, "parameters, result, `throws` and `mut` must be the same as here");
+                    .note(b.span, "parameters, result, `throws` and `mutate` must be the same as here");
                 self.err(d);
             }
         }
@@ -1333,7 +1348,7 @@ impl Cx {
                 self.err(Diag::error("main", span, "`main` takes no parameters and returns nothing").help("use `args()` to read the command line"));
             }
             None if self.diags.iter().any(|d| d.sev == crate::diag::Severity::Error) => {}
-            None => self.err(Diag::error("main", Span { file: 1, lo: 0, hi: 1 }, "there is no `main` function").help("add `fun main() { ... }`, or write statements at the top level")),
+            None => self.err(Diag::error("main", Span { file: 1, lo: 0, hi: 1 }, "there is no `main` function").help("add `function main() { ... }`, or write statements at the top level")),
         }
         self.finish();
     }
@@ -1438,7 +1453,7 @@ impl Cx {
                     self.err(d);
                 } else if sig(a) != wanted || !same {
                     let d = Diag::error("signature", a.span, format!("`{name}` does not match its declaration in `{}`", self.p.ifaces[i].name))
-                        .note(b.span, "parameters, result, `throws` and `mut` must be the same as here");
+                        .note(b.span, "parameters, result, `throws` and `mutate` must be the same as here");
                     self.err(d);
                 }
             }
@@ -1510,7 +1525,7 @@ impl Cx {
             if self.state[id] == 1 {
                 let name = self.p.fns[id].name.clone();
                 let d = Diag::error("recursive-result", at, format!("the result type of `{name}` depends on itself"))
-                    .help(format!("write the result type: `fun {name}(...): Int = ...`"));
+                    .help(format!("write the result type: `function {name}(...): Int = ...`"));
                 self.err(d);
                 return Ty::Error;
             }
@@ -1704,13 +1719,17 @@ impl Cx {
         let shown = self.show(t);
         let d = match b {
             Bound::Comparable if matches!(t, Ty::Adt(..)) && !self.comparable(t) => Diag::error("not-comparable", span, format!("`{shown}` values have no order"))
-                .help(format!("compare something inside it, as in `sortedBy {{ it.name }}`, or give `{shown}` a `fun compareTo(other: {shown}): Int`")),
+                .help(format!("compare something inside it, as in `sortedBy {{ it.name }}`, or give `{shown}` a `function compareTo(other: {shown}): Int`")),
             Bound::Comparable if !self.comparable(t) => {
                 Diag::error("not-comparable", span, format!("`{shown}` values have no order")).help("compare a number or a String inside it, for example with `sortedBy { it.name }`")
             }
             Bound::Hashable if !self.p.hashable(t) => {
-                Diag::error("not-hashable", span, format!("`{shown}` cannot be a Map key or a Set item"))
-                    .help("keys can be Int, String, Bool, Char, or classes and enums made only of those")
+                let own = matches!(self.shallow(t), Ty::Adt(a, _) if self.p.equals_fn(a).is_some() && !self.p.in_family(a));
+                Diag::error("not-hashable", span, format!("`{shown}` cannot be a Map key or a Set item")).help(if own {
+                    "it has its own `equals`, so it also needs a `function hashCode(): Int` that is the same for equal objects"
+                } else {
+                    "keys can be Int, String, Bool, Char, or classes and enums made only of those"
+                })
             }
             Bound::Iface(i, args) if !self.fits(t, *i, args) => {
                 let want = self.show(&Ty::Iface(*i, args.clone()));
@@ -1874,10 +1893,15 @@ impl Cx {
         let (r, w) = (self.shallow(&h.ty), self.shallow(want));
         match (&r, &w) {
             (Ty::Never, _) => return h,
-            (Ty::Int, Ty::Float) => {
-                if let HK::Int(n) = h.kind {
-                    return hx(HK::Float(n as f64), Ty::Float, h.span);
-                }
+            // A whole number fits where a decimal one is wanted, as in Java.
+            (Ty::Int, Ty::Float) if !self.exact => {
+                return match h.kind {
+                    HK::Int(n) => hx(HK::Float(n as f64), Ty::Float, h.span),
+                    _ => {
+                        let span = h.span;
+                        self.runtime_call("toFloat", vec![h], Ty::Float, span)
+                    }
+                };
             }
             (Ty::Adt(a, xs), Ty::Adt(b, ys)) if a != b && !self.exact && self.p.descends(*a, *b) => {
                 // One struct holds the whole family, so nothing has to happen.
@@ -1921,7 +1945,7 @@ impl Cx {
                 return hx(HK::Upcast(bx(h)), w, span);
             }
             _ => {
-                if self.unify(&r, &w) {
+                if self.unify(&r, &w) || (!self.exact && self.wider(&r, &w)) {
                     h.ty = w;
                     return h;
                 }
@@ -1931,7 +1955,6 @@ impl Cx {
         let mut d = Diag::error("type-mismatch", h.span, format!("expected `{ws}`, found `{rs}`")).label(format!("this is `{rs}`"));
         let help = match (&r, &w) {
             (Ty::Nullable(t), w) if self.shallow(t) == *w => Some("it might be null: give a fallback with `?: ...`, or check `!= null` first".into()),
-            (Ty::Int, Ty::Float) => Some("convert it with `.toFloat()`".into()),
             (Ty::Float, Ty::Int) => Some("convert it with `.toInt()`, which drops the fraction".into()),
             (Ty::Str, Ty::Int) => Some("turn text into a number with `.toInt()`, which is `null` if it is not a number: `text.toInt() ?: 0`".into()),
             (Ty::Str, Ty::Float) => Some("turn text into a number with `.toFloat()`, which is `null` if it is not a number: `text.toFloat() ?: 0.0`".into()),
@@ -1946,6 +1969,17 @@ impl Cx {
         }
         self.err(d);
         self.bad(h.span)
+    }
+
+    /// Is a list of dogs wanted as a list of animals? They look the same in memory.
+    fn wider(&mut self, from: &Ty, to: &Ty) -> bool {
+        match (self.shallow(from), self.shallow(to)) {
+            (Ty::Adt(a, xs), Ty::Adt(b, ys)) if a != b => self.p.descends(a, b) && self.p.up_args(a, &xs, b).iter().zip(&ys).all(|(x, y)| self.unify(x, y)),
+            (Ty::List(a), Ty::List(b)) | (Ty::Nullable(a), Ty::Nullable(b)) => self.wider(&a, &b),
+            (Ty::Map(k, a), Ty::Map(l, b)) => self.unify(&k, &l) && self.wider(&a, &b),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => xs.iter().zip(&ys).all(|(x, y)| self.wider(x, y)),
+            (a, b) => self.unify(&a, &b),
+        }
     }
 
     /// Give several branches one common type.
@@ -1969,6 +2003,7 @@ impl Cx {
             result = match (&result, &t) {
                 (Ty::Never, _) => t,
                 (_, Ty::Never) => result,
+                (Ty::Int, Ty::Float) => t,
                 (Ty::Adt(a, xs), Ty::Adt(b, _)) if a != b => match self.p.common(*a, *b) {
                     Some(c) => Ty::Adt(c, self.p.up_args(*a, xs, c)),
                     None => result,
@@ -2093,6 +2128,12 @@ impl Cx {
                 let never = matches!(self.shallow(&h.ty), Ty::Never);
                 out.push(HStmt::Expr(h));
                 never
+            }
+            SK::Let { mutable, pat: Pat::Name(n), ty: Some(t), init: ast::Expr { kind: EK::Later, span } } => {
+                let t = self.ty(t);
+                let id = self.local(&n.s, t.clone(), n.span, LocalKind::Let, Mode::Own, *mutable);
+                out.push(HStmt::Let(id, hx(HK::Later, t, *span)));
+                false
             }
             SK::Let { mutable, pat, ty, init } => {
                 let h = match ty {
@@ -2348,6 +2389,73 @@ impl Cx {
         vec![Ty::Error; n]
     }
 
+    /// Does this class or interface have a function called `n`?
+    pub fn can_do(&self, t: &Ty, n: &str) -> bool {
+        let ms = match t {
+            Ty::Adt(a, _) => self.p.adts[*a].methods.clone(),
+            Ty::Iface(i, _) => self.p.iface_methods(*i),
+            Ty::Param(p) => self.p.tparams[*p].ifaces.iter().flat_map(|x| self.p.iface_methods(x.0)).collect(),
+            _ => vec![],
+        };
+        ms.iter().any(|m| base(&self.p.fns[*m].name) == n && !self.p.fns[*m].is_static)
+    }
+
+    /// `for (x in thing)`, where `thing.next()` gives the next one, and `null` at the end.
+    fn next_loop(&mut self, h: HExpr, pat: &Pat, span: Span, out: &mut Vec<HStmt>, body: impl FnOnce(&mut Self) -> (usize, HExpr)) {
+        self.scoped(|cx| {
+            let at = h.span;
+            let from = if h.is_place() {
+                h
+            } else {
+                let id = cx.local("$it", h.ty.clone(), at, LocalKind::Let, Mode::Own, true);
+                out.push(HStmt::Let(id, h));
+                cx.var(id, at)
+            };
+            let next = cx.method(from, &ast::Name { s: "next".into(), span: at }, &[], &[], &Exp::Any, at);
+            let t = match cx.shallow(&next.ty) {
+                Ty::Nullable(t) => *t,
+                t => {
+                    if !matches!(t, Ty::Error) {
+                        let d = Diag::error("not-iterable", at, format!("`next` gives `{}`, so this loop could never end", cx.show(&t))).help("let it give a nullable value, and `null` when there is nothing left");
+                        cx.err(d);
+                    }
+                    Ty::Error
+                }
+            };
+            cx.scoped(|cx| {
+                let mut first = vec![];
+                let whole = match pat {
+                    Pat::Name(n) => cx.local(&n.s, t.clone(), n.span, LocalKind::Let, Mode::Own, false),
+                    Pat::Tuple(ns) => {
+                        let whole = cx.local("$whole", t.clone(), span, LocalKind::Let, Mode::Own, false);
+                        let from = |cx: &mut Self, n: &ast::Name| cx.var(whole, n.span);
+                        if let Some((a, ts)) = cx.record(&t, ns.len()) {
+                            for (i, (n, t)) in ns.iter().zip(ts).enumerate().filter(|x| x.1.0.s != "_") {
+                                let part = hx(HK::Field(bx(from(cx, n)), a, i), t.clone(), n.span);
+                                first.push(HStmt::Let(cx.local(&n.s, t, n.span, LocalKind::Let, Mode::Own, false), part));
+                            }
+                        } else {
+                            let ts = cx.parts(&t, ns.len(), span);
+                            let all = cx.var(whole, span);
+                            let ids = ns.iter().zip(ts).map(|(n, t)| cx.local(&n.s, t, n.span, LocalKind::Let, Mode::Own, false)).collect();
+                            first.push(HStmt::LetTuple(ids, all));
+                        }
+                        whole
+                    }
+                };
+                let before = cx.fc.narrowed.clone();
+                let (id, b) = body(cx);
+                let after = std::mem::replace(&mut cx.fc.narrowed, before);
+                cx.fc.narrowed.retain(|x| after.contains(x));
+                let end = hx(HK::Break(id), Ty::Never, at);
+                first.insert(0, HStmt::Let(whole, hx(HK::Elvis(bx(next), bx(end)), t, at)));
+                first.push(HStmt::Expr(b));
+                let round = hx(HK::Block(first, None), Ty::Unit, span);
+                out.push(HStmt::While { id, cond: hx(HK::Bool(true), Ty::Bool, at), body: round });
+            })
+        })
+    }
+
     fn for_loop(&mut self, mode: Mode, pat: &Pat, iter: &ast::Expr, span: Span, out: &mut Vec<HStmt>, body: impl FnOnce(&mut Self) -> (usize, HExpr)) {
         let mut kind = ForKind::Plain;
         let mut it = None;
@@ -2362,9 +2470,20 @@ impl Cx {
                 }
             }
         }
-        let h = it.unwrap_or_else(|| self.expr(iter, &Exp::Any));
+        let mut h = it.unwrap_or_else(|| self.expr(iter, &Exp::Any));
+        // A class says itself what a loop over it gives.
+        let named = |s: &str| ast::Name { s: s.into(), span: iter.span };
+        let own = |t: &Ty| matches!(t, Ty::Adt(..) | Ty::Iface(..) | Ty::Param(_));
+        let t = self.shallow(&h.ty);
+        if own(&t) && self.can_do(&t, "iterator") {
+            h = self.method(h, &named("iterator"), &[], &[], &Exp::Any, iter.span);
+        }
+        let t = self.shallow(&h.ty);
+        if own(&t) && self.can_do(&t, "next") {
+            return self.next_loop(h, pat, span, out, body);
+        }
         if mode == Mode::Mut && matches!(self.shallow(&h.ty), Ty::Set(_) | Ty::Range | Ty::Str) {
-            self.err(Diag::error("not-changeable", span, format!("the items of a `{}` cannot be changed in place", self.show(&h.ty))).help("remove `mut`, and build a new collection instead"));
+            self.err(Diag::error("not-changeable", span, format!("the items of a `{}` cannot be changed in place", self.show(&h.ty))).help("remove `mutate`, and build a new collection instead"));
         }
         // What comes out of a channel belongs to the loop.
         let mode = if matches!(self.shallow(&h.ty), Ty::Handle(Handle::Channel, _)) { Mode::Own } else { mode };
@@ -2387,6 +2506,8 @@ impl Cx {
                 let mut d = Diag::error("not-iterable", h.span, format!("cannot loop over `{}`", self.show(&t)));
                 if t == Ty::Int {
                     d = d.help("loop over a range: `for (i in 0..<n)`");
+                } else if own(&t) {
+                    d = d.help("give it a `function iterator()` that gives a list or a channel, or a `mutate function next()` that gives `null` at the end");
                 } else if matches!(t, Ty::Nullable(_)) {
                     d = d.help("it might be null: add `?: []`, or check `!= null` first");
                 }
@@ -2419,7 +2540,7 @@ impl Cx {
                         .zip(ts)
                         .enumerate()
                         .map(|(i, (n, t))| {
-                            // Map keys and list positions stay fixed even in `mut` loops.
+                            // Map keys and list positions stay fixed even in `mutate` loops.
                             let fixed = i == 0 && mode == Mode::Mut && kind != ForKind::Tuple;
                             let m = if fixed { Mode::Read } else { mode };
                             cx.local(&n.s, t, n.span, LocalKind::Loop, m, m != Mode::Read)
@@ -2564,6 +2685,15 @@ impl Cx {
             self.p.locals[id].used = used;
         }
         let ty = self.shallow(&t.ty);
+        if let (HK::NotNull(b), None) = (&t.kind, op) {
+            if matches!(&b.kind, HK::Field(_, a, i) if self.p.adts[*a].variants[0].fields[*i].held) {
+                let v = self.check(value, &ty);
+                let (b, at) = ((**b).clone(), v.span);
+                let v = hx(HK::Wrap(bx(v)), b.ty.clone(), at);
+                out.push(HStmt::Assign { target: b, op: None, value: v, span });
+                return;
+            }
+        }
         if let HK::MapGet(m, k) = t.kind {
             let Ty::Nullable(vt) = ty else { return };
             let v = match op {
@@ -2588,7 +2718,7 @@ impl Cx {
                 let d = if matches!(from.kind, HK::Static(_)) {
                     Diag::error("bad-assignment", t.span, "this is a constant, so it can never change").help("work on a copy: `var mine = NAME.clone()`")
                 } else if let (HK::Call { .. }, EK::Field { name, .. }) = (&t.kind, &target.kind) {
-                    Diag::error("bad-assignment", t.span, format!("`{}` is worked out from other values, so it cannot be set", name.s)).help("change the values it is made from, or add a `mut fun` that does")
+                    Diag::error("bad-assignment", t.span, format!("`{}` is worked out from other values, so it cannot be set", name.s)).help("change the values it is made from, or add a `mutate function` that does")
                 } else {
                     Diag::error("bad-assignment", t.span, "this cannot be assigned to")
                 };
@@ -2820,7 +2950,32 @@ impl Cx {
                 self.splices.push(frame);
                 h
             }
+            EK::Step(does, gives) => {
+                let plain = matches!(exp, Exp::Discard) || want_in.as_ref().is_some_and(|t| matches!(self.shallow(t), Ty::Unit));
+                let mut out = vec![];
+                let mut h = if plain {
+                    self.stmt(does, &mut out);
+                    hx(HK::Block(out, None), Ty::Unit, span)
+                } else {
+                    self.expr(gives, exp)
+                };
+                let text = match &h.kind {
+                    HK::Block(ss, _) => ss.iter().find_map(|s| if let HStmt::Assign { target, .. } = s { Some(target.ty.clone()) } else { None }),
+                    _ => None,
+                };
+                if let Some(t) = text.map(|t| self.shallow(&t)).filter(|t| !matches!(t, Ty::Int | Ty::Float | Ty::Adt(..) | Ty::Param(_) | Ty::Error)) {
+                    self.err(Diag::error("type-mismatch", span, format!("`++` and `--` count numbers, but this is {}", an(&self.show(&t)))).help("add to it with `+=`"));
+                    h = self.bad(span);
+                }
+                h
+            }
             EK::Lowered(i) => self.lowered[*i].take().expect("receiver used once"),
+            EK::Later => {
+                self.err(Diag::error("syntax", span, "this needs a starting value").help("add `= ...`"));
+                self.bad(span)
+            }
+            EK::As(x, t, maybe) => self.cast(x, t, *maybe, span, Mode::Own, |e, _| e),
+            EK::Refer(of, name) => self.refer_fn(of, name, want_in, span),
             EK::Inlined(b) => {
                 let nn = std::mem::replace(&mut self.no_narrow, false);
                 self.fc.loops.push(LoopCtx { barrier: true, ..LoopCtx::default() });
@@ -2945,7 +3100,12 @@ impl Cx {
                 hx(HK::Tuple(es), Ty::Tuple(ts), span)
             }
             EK::Unary(UnOp::Not, x) => {
-                let h = self.check(x, &Ty::Bool);
+                let h = self.expr(x, &Exp::Is(Ty::Bool));
+                let t = self.shallow(&h.ty);
+                if self.can_do(&t, "not") {
+                    return self.method(h, &ast::Name { s: "not".into(), span }, &[], &[], exp, span);
+                }
+                let h = self.coerce(h, &Ty::Bool);
                 hx(HK::Not(bx(h)), Ty::Bool, span)
             }
             EK::Unary(UnOp::Neg, x) => {
@@ -2954,8 +3114,13 @@ impl Cx {
                     (Ty::Int, HK::Int(n)) => hx(HK::Int(-n), Ty::Int, span),
                     (t @ (Ty::Int | Ty::Float), _) => hx(HK::Neg(bx(h)), t, span),
                     (Ty::Error, _) => h,
+                    (t, _) if self.can_do(&t, "unaryMinus") => self.method(h, &ast::Name { s: "unaryMinus".into(), span }, &[], &[], exp, span),
                     (t, _) => {
-                        self.err(Diag::error("type-mismatch", span, format!("cannot negate `{}`", self.show(&t))));
+                        let mut d = Diag::error("type-mismatch", span, format!("cannot negate `{}`", self.show(&t)));
+                        if let Ty::Adt(..) = t {
+                            d = d.help(format!("define `function unaryMinus(): {}` in the class", self.show(&t)));
+                        }
+                        self.err(d);
                         self.bad(span)
                     }
                 }
@@ -3169,7 +3334,7 @@ impl Cx {
                         let h = self.expr(x, &Exp::Any);
                         if !matches!(self.shallow(&h.ty), Ty::Unit | Ty::Never | Ty::Error) {
                             let d = Diag::error("type-mismatch", h.span, format!("`{}` does not declare a result, but this returns `{}`", self.fc.name, self.show(&h.ty)))
-                                .help(format!("declare it: `fun {}(...): {}`", self.fc.name, self.show(&h.ty)));
+                                .help(format!("declare it: `function {}(...): {}`", self.fc.name, self.show(&h.ty)));
                             self.err(d);
                         }
                         Some(bx(h))
@@ -3299,7 +3464,7 @@ impl Cx {
                 "str" => Some("write `value.toString()`"),
                 "int" => Some("write `text.toInt()`, which is `null` if the text is not a number"),
                 "self" => Some("write `this`"),
-                "def" | "function" | "fn" | "func" => Some("functions start with `fun`"),
+                "def" | "fn" | "func" => Some("functions start with `function`"),
                 "not" => Some("write `!`"),
                 "elif" => Some("write `else if`"),
                 "new" => Some("there is no `new`: write `Dog(...)`"),
@@ -3311,7 +3476,7 @@ impl Cx {
             }
             if self.script.contains(&(span.file, n.to_string())) && self.fc.name != "main" {
                 let d = Diag::error("unknown-name", span, format!("a function cannot see `{n}`, which belongs to the main part of the program"))
-                    .help(format!("hand it over as a parameter: `fun name(mut {n}: Int)` can change it, `fun name({n}: Int)` only reads it"));
+                    .help(format!("hand it over as a parameter: `function name(mutate {n}: Int)` can change it, `function name({n}: Int)` only reads it"));
                 self.err(d);
                 return self.bad(span);
             }
@@ -3371,19 +3536,24 @@ impl Cx {
             let this = self.var(this, span);
             return Some(self.call_fn(g, Some(this), &[], &[], span));
         };
-        let f = &self.p.adts[a].variants[0].fields[i];
+        let f = self.p.adts[a].variants[0].fields[i].clone();
         if !self.can_see(f.from, f.private, f.protected) {
             let d = self.hidden(n, f.from, f.private, span).note(f.span, "declared here");
             self.err(d);
         }
         self.refer(span, Sym::Field(a, 0, i));
+        let held = f.held;
         let ty = self.p.field_ty(a, &targs, 0, i);
         let t = self.var(this, span);
         let ty = self.shallow(&ty);
+        if let (true, Ty::Nullable(real)) = (held, &ty) {
+            let real = (**real).clone();
+            return Some(hx(HK::NotNull(bx(hx(HK::Field(bx(t), a, i), ty, span))), real, span));
+        }
         Some(self.known(hx(HK::Field(bx(t), a, i), ty, span)))
     }
 
-    fn lambda(&mut self, l: &ast::Lambda, want: Option<Ty>, span: Span) -> HExpr {
+    pub fn lambda(&mut self, l: &ast::Lambda, want: Option<Ty>, span: Span) -> HExpr {
         let (want_ps, want_ret) = match want {
             Some(Ty::Fn(ps, r)) => (Some(ps), Some(*r)),
             _ => (None, None),
@@ -3529,6 +3699,11 @@ impl Cx {
                 Diag::error("unhandled-error", span, "errors cannot leave a lambda").help("handle it inside with `try { ... } catch (e) { ... }`")
             } else {
                 let what = if explicit { "`throw` sends" } else { "`try` passes" };
+                if self.fc.name == "$init" {
+                    let shown = shown.replace(" or ", ", ");
+                    self.err(Diag::error("unhandled-error", span, format!("{what} the error up, but this `init` does not declare `throws`")).help(format!("write `init throws {shown} {{ ... }}`, or handle it with `try {{ ... }} catch (e) {{ ... }}`")));
+                    return None;
+                }
                 Diag::error("unhandled-error", span, format!("{what} the error up, but `{}` does not declare `throws`", self.fc.name))
                     .help(format!("add `throws {}` to `{}`, or handle it with `try {{ ... }} catch (e) {{ ... }}`", shown.replace(" or ", ", "), self.fc.name))
             };
@@ -3735,8 +3910,8 @@ impl Cx {
         }
         // `x * 2` with a Float `x`; `maybe == 5`.
         let (a, b) = match (&ta, &tb) {
-            (Ty::Float, Ty::Int) if matches!(b.kind, HK::Int(_)) => (a, self.coerce(b, &Ty::Float)),
-            (Ty::Int, Ty::Float) if matches!(a.kind, HK::Int(_)) => (self.coerce(a, &Ty::Float), b),
+            (Ty::Float, Ty::Int) => (a, self.coerce(b, &Ty::Float)),
+            (Ty::Int, Ty::Float) => (self.coerce(a, &Ty::Float), b),
             (Ty::Nullable(_), t) if matches!(op, Eq | Ne) && !matches!(t, Ty::Nullable(_)) => (a, self.coerce(b, &ta)),
             (t, Ty::Nullable(_)) if matches!(op, Eq | Ne) && !matches!(t, Ty::Nullable(_)) => (self.coerce(a, &tb), b),
             _ => (a, b),
@@ -3749,9 +3924,7 @@ impl Cx {
         if !self.try_unify(&ta, &tb) {
             let mut d = Diag::error("type-mismatch", span, format!("cannot use `{sym}` between `{}` and `{}`", self.show(&ta), self.show(&tb)))
                 .label(format!("`{}` {sym} `{}`", self.show(&ta), self.show(&tb)));
-            if matches!((&ta, &tb), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
-                d = d.help("convert the Int with `.toFloat()`");
-            } else if matches!(ta, Ty::Nullable(_)) || matches!(tb, Ty::Nullable(_)) {
+            if matches!(ta, Ty::Nullable(_)) || matches!(tb, Ty::Nullable(_)) {
                 d = d.help("one side might be null: give a fallback with `?: ...`, or check `!= null` first");
             } else if matches!((&ta, &tb), (Ty::Str, Ty::Int | Ty::Float) | (Ty::Int | Ty::Float, Ty::Str)) {
                 let f = if ta == Ty::Float || tb == Ty::Float { "toFloat() ?: 0.0" } else { "toInt() ?: 0" };
@@ -3782,7 +3955,7 @@ impl Cx {
             } else if matches!(t, Ty::Var(_)) {
                 d = d.help("its type is not known yet; write it where the variable is declared");
             } else if let Ty::Adt(..) = t {
-                d = d.help(format!("define `fun {}(other: {}): ...` in the class", ["plus", "minus", "times", "div", "rem"][(op as usize).min(4)], self.show(&t)));
+                d = d.help(format!("define `function {}(other: {}): ...` in the class", ["plus", "minus", "times", "div", "rem"][(op as usize).min(4)], self.show(&t)));
             }
             self.err(d);
             return self.bad(span);
@@ -3856,6 +4029,7 @@ pub fn symbol(op: BinOp) -> &'static str {
         BitXor => "^",
         Shl => "<<",
         Shr => ">>",
+        Ushr => ">>>",
         Eq => "==",
         Ne => "!=",
         Lt => "<",
@@ -3954,6 +4128,35 @@ fn target_local(cx: &Cx, e: &ast::Expr) -> Option<LocalId> {
 
 /// Can this be worked out before the program runs?
 /// The name as written, without what tells it apart from others.
+/// `Color.Red.name`, `.ordinal` and `Color.valueOf("Red")`.
+fn knows_itself(e: &mut ast::Enum) {
+    let span = e.name.span;
+    let has = |e: &ast::Enum, n: &str| e.methods.iter().any(|f| f.name.s == n) || e.variants.iter().any(|v| v.name.s == n || v.fields.iter().any(|f| f.name.s == n));
+    let ex = |kind| ast::Expr { kind, span };
+    let nm = |s: &str| ast::Name { s: s.into(), span };
+    let ty = |s: &str| ast::Type { kind: TypeKind::Named(s.into(), vec![]), span };
+    let arm = |kind, body| ast::Arm { pats: vec![ast::Pattern { kind, span }], guard: None, body, span };
+    let short = e.name.s.rsplit('.').next().unwrap().to_string();
+    for (n, t) in [("name", "String"), ("ordinal", "Int")] {
+        if has(e, n) || e.variants.is_empty() {
+            continue;
+        }
+        let what = |i: usize, v: &ast::Variant| if n == "name" { EK::Str(v.name.s.clone()) } else { EK::Int(i as i64) };
+        let arms = e.variants.iter().enumerate().map(|(i, v)| arm(ast::PK::Name(vec![nm(&short), v.name.clone()], None), ex(what(i, v)))).collect();
+        let body = ex(EK::When { mode: Mode::Read, subject: Some(Box::new(ex(EK::This))), arms });
+        e.methods.push(ast::Fun { getter: true, ret: Some(ty(t)), ..ast::Fun::new(nm(n), ast::FnBody::Expr(body)) });
+    }
+    if !has(e, "valueOf") && e.tparams.is_empty() && e.variants.iter().all(|v| v.fields.is_empty()) {
+        let case = |v: &ast::Variant| ex(EK::Field { obj: Box::new(ex(EK::Name(e.name.s.clone()))), name: v.name.clone(), safe: false });
+        let mut arms: Vec<ast::Arm> = e.variants.iter().map(|v| arm(ast::PK::Lit(Box::new(ex(EK::Str(v.name.s.clone())))), case(v))).collect();
+        arms.push(arm(ast::PK::Wild, ex(EK::Null)));
+        let body = ex(EK::When { mode: Mode::Read, subject: Some(Box::new(ex(EK::Name("name".into())))), arms });
+        let own = ast::Type { kind: TypeKind::Nullable(Box::new(ty(&e.name.s))), span };
+        let params = vec![ast::Param { name: nm("name"), mode: Mode::Read, ty: ty("String"), default: None, many: false }];
+        e.methods.push(ast::Fun { is_static: true, params, ret: Some(own), ..ast::Fun::new(nm("valueOf"), ast::FnBody::Expr(body)) });
+    }
+}
+
 pub fn base(name: &str) -> &str {
     if name.starts_with('(') { name } else { name.split('(').next().unwrap() }
 }
@@ -4008,7 +4211,7 @@ pub fn an(name: &str) -> String {
 enum Change {
     /// Gets a new value.
     Set,
-    /// Passed as `mut`.
+    /// Passed as `mutate`.
     Arg,
     /// A field or item is set, or some method is called on it.
     Part,
@@ -4059,7 +4262,7 @@ fn assigned(e: &ast::Expr, splices: &[Vec<(&'static str, ast::Expr)>], out: &mut
                 l.cond.iter().for_each(&mut go);
             });
         }
-        EK::Unary(_, a) | EK::NotNull(a) | EK::Try(a) | EK::Throw(a) | EK::Is(a, _) | EK::Inlined(a) | EK::Field { obj: a, .. } => go(a),
+        EK::Unary(_, a) | EK::NotNull(a) | EK::Try(a) | EK::Throw(a) | EK::Is(a, _) | EK::As(a, ..) | EK::Refer(a, _) | EK::Inlined(a) | EK::Field { obj: a, .. } => go(a),
         EK::Binary(_, a, b) | EK::Index(a, b) => {
             go(a);
             go(b)
@@ -4093,6 +4296,7 @@ fn assigned(e: &ast::Expr, splices: &[Vec<(&'static str, ast::Expr)>], out: &mut
             }
         }
         EK::Block(b) => assigned_block(b, splices, out),
+        EK::Step(_, e) => go(e),
         EK::TryCatch { body, catches } => {
             assigned_block(body, splices, out);
             catches.iter().for_each(|c| assigned_block(&c.handler, splices, out));

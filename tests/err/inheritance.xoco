@@ -1,97 +1,97 @@
 //# not-an-interface ~ to make it the parent class, write `A(x)`
 class A(x: Int)
 class B : A
-fun main() { println(B()) }
+function main() { println(B()) }
 //# needs-override
-class A { fun f(): Int = 1 }
-class B : A() { fun f(): Int = 2 }
-fun main() { println(B().f()) }
+class A { function f(): Int = 1 }
+class B : A() { function f(): Int = 2 }
+function main() { println(B().f()) }
 //# needless-override ~ the parent class has: `run`
-class A { fun run(): Int = 1 }
-class B : A() { override fun rnu(): Int = 2 }
-fun main() { println(B().run()) }
+class A { function run(): Int = 1 }
+class B : A() { override function rnu(): Int = 2 }
+function main() { println(B().run()) }
 //# signature
-class A { fun f(x: Int): Int = 1 }
-class B : A() { override fun f(x: String): Int = 2 }
-fun main() { println(B().f("")) }
+class A { function f(x: Int): Int = 1 }
+class B : A() { override function f(x: String): Int = 2 }
+function main() { println(B().f("")) }
 //# abstract ~ make one of its child classes: `B`
-abstract class A { abstract fun f(): Int }
-class B : A() { override fun f(): Int = 2 }
-fun main() { println(A().f()) }
+abstract class A { abstract function f(): Int }
+class B : A() { override function f(): Int = 2 }
+function main() { println(A().f()) }
 //# missing-method
-abstract class A { abstract fun f(): Int }
+abstract class A { abstract function f(): Int }
 class B : A()
-fun main() { println(B().f()) }
+function main() { println(B().f()) }
 //# abstract
-class A { abstract fun f(): Int }
-fun main() { println(A().f()) }
+class A { abstract function f(): Int }
+function main() { println(A().f()) }
 //# private
 class A { private var x = 1 }
-class B : A() { fun f(): Int = x }
-fun main() { println(B().f()) }
+class B : A() { function f(): Int = x }
+function main() { println(B().f()) }
 //# private ~ `g` is private to `A`
-class A { private fun g(): Int = 1 }
-class B : A() { fun f(): Int = g() }
-fun main() { println(B().f()) }
+class A { private function g(): Int = 1 }
+class B : A() { function f(): Int = g() }
+function main() { println(B().f()) }
 //# inheritance
 class A : B()
 class B : A()
-fun main() { println(1) }
+function main() { println(1) }
 //# inheritance ~ only have one parent
 class A
 class B
 class C : A(), B()
-fun main() { println(1) }
+function main() { println(1) }
 //# inheritance
 data class A(x: Int)
 class C : A(1)
-fun main() { println(1) }
+function main() { println(1) }
 //# syntax ~ write `class Dog : Animal()`
 class A
 class C extends A
-fun main() { println(1) }
+function main() { println(1) }
 //# super
-class A { fun f(): Int = super.f() }
-fun main() { println(1) }
+class A { function f(): Int = super.f() }
+function main() { println(1) }
 //# not-changeable ~ one of the child classes
 class A(var x: Int)
 class B : A(1)
-fun f(mut a: A) { a = A(2) }
-fun main() { var b = B()
- f(mut b) }
+function f(mutate a: A) { a = A(2) }
+function main() { var b = B()
+ f(mutate b) }
 //# type-mismatch
 class A(var x: Int)
 class B : A(1)
-fun f(mut a: List<A>) { a.add(A(2)) }
-fun main() { var b: List<B> = [B()]
- f(mut b) }
+function f(mutate a: List<A>) { a.add(A(2)) }
+function main() { var b: List<B> = [B()]
+ f(mutate b) }
 //# type-mismatch
 class A(var x: Int)
 class B : A(1)
-fun <T> swap(mut a: T, own b: T) { a = b }
-fun main() { var b: B = B()
+function <T> swap(mutate a: T, own b: T) { a = b }
+function main() { var b: B = B()
  val a: A = A(3)
- swap(mut b, a)
+ swap(mutate b, a)
  println(b) }
 //# infinite-type
 class A(x: B)
 class B(y: Int) : A(B(1))
-fun main() { println(1) }
+function main() { println(1) }
 //# missing-case
 abstract class A
 class B : A()
 class C : A()
-fun main() { val a: A = B()
+function main() { val a: A = B()
  println(when (a) { is B -> 1, is C -> 2 }) }
 //# warning needless-check ~ a `B` is always an `A`
 class A
 class B : A()
-fun main() { println(B() is A) }
+function main() { println(B() is A) }
 //# type-mismatch ~ a `B` can never be a `C`
 class B
 class C
-fun main() { println(B() is C) }
+function main() { println(B() is C) }
 //# duplicate ~ pass it up
 class A(x: Int)
 class B(x: Int) : A(5)
-fun main() { println(B(1).x) }
+function main() { println(B(1).x) }

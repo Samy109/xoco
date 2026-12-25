@@ -1,5 +1,5 @@
 import shapes
-fun main() {
+function main() {
     try { Counter(-1) } catch (e) { println(e) }
     val c = try { Counter(40) } catch (e) { panic(e) }
     println("${c.add(2)} ${c.name()} $c")

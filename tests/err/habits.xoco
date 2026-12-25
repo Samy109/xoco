@@ -1,14 +1,14 @@
 //# syntax ~ val x
 let x = 5
 print(x)
-//# syntax ~ start with `fun`
+//# syntax ~ start with `function`
 def add(a, b):
     return a + b
 //# syntax ~ class Dog : Animal
 class Dog extends Animal { }
 //# syntax ~ there is no `new`
 class Dog(age: Int)
-fun main() { val d = new Dog(1) }
+function main() { val d = new Dog(1) }
 //# syntax ~ &&
 val a = 1
 if (a > 0 and a < 3) println(a)
@@ -29,8 +29,8 @@ println(len([1]))
 //# unknown-name ~ `true`
 println(True)
 //# unknown-type ~ Int
-fun f(x: Integer) { println(x) }
-fun main() { f(1) }
+function f(x: Integer) { println(x) }
+function main() { f(1) }
 //# unknown-name ~ total
 val total = 3
 println(totl)
@@ -49,9 +49,9 @@ val m = ["a": 1]
 println(m.get("a"))
 println([1, 2].get(7) ?: 0)
 //# argument-count
-fun go() { println(1) }
-fun main() { go() { 2 } }
-//# syntax ~ fun main
+function go() { println(1) }
+function main() { go() { 2 } }
+//# syntax ~ function main
 main() {
     println(1)
 }

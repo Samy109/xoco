@@ -1,6 +1,6 @@
 data class Pupil(name: String, grade: Int, score: Float)
 
-fun main() {
+function main() {
     val ps = [Pupil("Ann", 1, 9.5), Pupil("Bob", 2, 7.0), Pupil("Cy", 1, 8.0)]
     println(ps.sortedBy { it.score }.map { it.name })
     println(ps.sortedByDescending { it.name }.map { it.name })
@@ -30,7 +30,7 @@ fun main() {
     lists.getOrPut("p") { [] }.add(4)
     lists.getOrPut("p") { [] }.add(5)
     println(lists["p"]?.size)
-    when (mut lists["p"]) {
+    when (mutate lists["p"]) {
         null -> println("none")
         xs -> xs.add(6)
     }
@@ -42,7 +42,7 @@ fun main() {
     println(s.contains(3))
     var xs = [5, 3, 8]
     xs.sort()
-    for (mut x in xs) x *= 2
+    for (mutate x in xs) x *= 2
     xs[0] += 1
     xs.insert(1, 100)
     xs.swap(0, 1)

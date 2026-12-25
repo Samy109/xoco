@@ -10,7 +10,7 @@ xoco add regex
 ```
 import regex
 
-fun main() {
+function main() {
     val dates = try { Regex("[0-9]+-[0-9]+") } catch (e) { panic(e) }
     println(dates.isMatch("12-24"))
 }
@@ -92,12 +92,12 @@ libraries/counting/
 ```
 data class Word(val text: String, val times: Int)
 
-native fun words(text: String): List<Word>
+native function words(text: String): List<Word>
 
 native class Counter {
     native constructor(start: Int) throws String
-    native fun add(by: Int): Int
-    native static fun biggest(): Int
+    native function add(by: Int): Int
+    native static function biggest(): Int
 }
 ```
 

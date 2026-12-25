@@ -1,0 +1,19 @@
+class Card(String name, int value) {
+    override function equals(other: Card): Bool = name == other.name && value == other.value
+    override function hashCode(): Int = 31 * name.hashCode() + value
+}
+
+data class Point(x: Int, y: Int)
+enum Color { Red, Green }
+
+function <T: Hashable> same(a: T, b: T): Bool = a.hashCode() == b.hashCode() && a.equals(b)
+
+function main() {
+    println("abc".hashCode(), "".hashCode(), "hello world".hashCode(), 7.hashCode(), (-1).hashCode())
+    println("ab".equals("ab"), 3.equals(4), 2.5.equals(2.5), [1, 2].equals([1, 2]))
+    var seen: Set<Card> = [Card("king", 13)]
+    println(seen.add(Card("king", 13)), seen.add(Card("two", 2)), seen.size)
+    println(same(Point(1, 2), Point(1, 2)), same(Point(1, 2), Point(2, 1)), same(Color.Red, Color.Red), same(Color.Red, Color.Green))
+    println(same(["a", "b"], ["a", "b"]), same((1, "x"), (1, "x")), same('a', 'b'), same(true, true))
+    println(Card("a", 1).equals(Card("a", 1)), Card("a", 1).hashCode())
+}

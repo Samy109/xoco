@@ -1,3 +1,3 @@
 // stops: 300 does not fit
 import counting
-fun main() { println(small(300)) }
+function main() { println(small(300)) }

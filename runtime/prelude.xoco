@@ -1,217 +1,230 @@
 // Signatures of everything built in. The bodies live in runtime/rt.rs.
 // Here (and only here) `private` means "also takes the caller's source line".
 
-fun <T> println(value: T)
-fun <T> print(value: T)
-fun readLine(): String?
-fun ask(question: String): String
-fun args(): List<String>
-fun clock(): Float
-fun sleep(milliseconds: Int)
-fun random(numbers: Range): Int
-fun randomFloat(): Float
-private fun panic(message: String): Nothing
-private fun assert(condition: Bool, message: String = "this should be true")
-fun exit(code: Int = 0): Nothing
-fun <T: Comparable> min(own a: T, own b: T): T
-fun <T: Comparable> max(own a: T, own b: T): T
-fun readFile(path: String): String throws String
-fun writeFile(path: String, text: String) throws String
-fun appendFile(path: String, text: String) throws String
-fun deleteFile(path: String) throws String
-fun fileExists(path: String): Bool
-fun listFiles(path: String): List<String> throws String
-fun <T> spawn(own work: () -> T): Task<T>
+function <T> println(value: T)
+function <T> print(value: T)
+function readLine(): String?
+function ask(question: String): String
+function args(): List<String>
+function clock(): Float
+function $now(): Int
+function $zone(at: Int): Int
+function sleep(milliseconds: Int)
+function random(numbers: Range): Int
+function randomFloat(): Float
+private function panic(message: String): Nothing
+private function assert(condition: Bool, message: String = "this should be true")
+function exit(code: Int = 0): Nothing
+function <T: Comparable> min(own a: T, own b: T): T
+function <T: Comparable> max(own a: T, own b: T): T
+function readFile(path: String): String throws String
+function writeFile(path: String, text: String) throws String
+function appendFile(path: String, text: String) throws String
+function deleteFile(path: String) throws String
+function fileExists(path: String): Bool
+function listFiles(path: String): List<String> throws String
+function <T> spawn(own work: () -> T): Task<T>
 
-fun <T> T.toString(): String
-fun <T> T.clone(): T
-fun <T: Comparable> T.coerceIn(own low: T, own high: T): T
-fun <T: Comparable> T.$within(own low: T, own high: T): Bool
-fun <T: Comparable> T.$until(own low: T, own high: T): Bool
-mut fun <T> T?.$take(): T?
-own fun <T> T.$share(): Shared<T>
+function <T> T.toString(): String
+function <T> T.clone(): T
+function <T: Comparable> T.compareTo(other: T): Int
+function <T> T.equals(other: T): Bool
+function <T: Hashable> T.hashCode(): Int
+function <T: Comparable> T.coerceIn(own low: T, own high: T): T
+function <T: Comparable> T.$within(own low: T, own high: T): Bool
+function <T: Comparable> T.$until(own low: T, own high: T): Bool
+mutate function <T> T?.$take(): T?
+own function <T> T.$share(): Shared<T>
 
-fun Int.toFloat(): Float
-fun Int.toChar(): Char
-private fun Int.abs(): Int
-fun Int.sign(): Int
-fun Int.isEven(): Bool
-fun Int.isOdd(): Bool
-private fun Int.pow(exponent: Int): Int
-private fun Int.$downTo(last: Int): Range
-fun Int.$inRange(numbers: Range): Bool
-fun <T> Int.$channel(): Channel<T>
+function Int.toFloat(): Float
+function Int.toChar(): Char
+private function Int.toString(base: Int = 10): String
+private function Int.abs(): Int
+function Int.sign(): Int
+function Int.isEven(): Bool
+function <T> Int.$filled(item: T): List<T>
+function Int.isOdd(): Bool
+private function Int.pow(exponent: Int): Int
+private function Int.$downTo(last: Int): Range
+function Int.$inRange(numbers: Range): Bool
+function <T> Int.$channel(): Channel<T>
 
-fun Float.toInt(): Int
-fun Float.abs(): Float
-fun Float.sign(): Float
-fun Float.roundToInt(): Int
-fun Float.pow(exponent: Float): Float
-fun Float.sqrt(): Float
-fun Float.floor(): Float
-fun Float.ceil(): Float
-fun Float.round(): Float
-fun Float.sin(): Float
-fun Float.cos(): Float
-fun Float.tan(): Float
-fun Float.asin(): Float
-fun Float.acos(): Float
-fun Float.atan(): Float
-fun Float.atan2(x: Float): Float
-fun Float.ln(): Float
-fun Float.log10(): Float
-fun Float.log2(): Float
-fun Float.exp(): Float
-fun Float.isNaN(): Bool
-fun Float.format(decimals: Int): String
+function Float.toInt(): Int
+function Float.abs(): Float
+function Float.sign(): Float
+function Float.roundToInt(): Int
+function Float.pow(exponent: Float): Float
+function Float.sqrt(): Float
+function Float.floor(): Float
+function Float.ceil(): Float
+function Float.round(): Float
+function Float.sin(): Float
+function Float.cos(): Float
+function Float.tan(): Float
+function Float.asin(): Float
+function Float.acos(): Float
+function Float.atan(): Float
+function Float.atan2(x: Float): Float
+function Float.ln(): Float
+function Float.log10(): Float
+function Float.log2(): Float
+function Float.exp(): Float
+function Float.isNaN(): Bool
+function Float.format(decimals: Int): String
 
-fun Char.isDigit(): Bool
-fun Char.isLetter(): Bool
-fun Char.isWhitespace(): Bool
-fun Char.isUppercase(): Bool
-fun Char.isLowercase(): Bool
-fun Char.isLetterOrDigit(): Bool
-fun Char.uppercase(): Char
-fun Char.lowercase(): Char
-fun Char.code(): Int
-fun Char.digit(): Int?
-private fun Char.$shift(by: Int): Char
-fun Char.$gap(other: Char): Int
+function Char.isDigit(): Bool
+function Char.isLetter(): Bool
+function Char.isWhitespace(): Bool
+function Char.isUppercase(): Bool
+function Char.isLowercase(): Bool
+function Char.isLetterOrDigit(): Bool
+function Char.uppercase(): Char
+function Char.lowercase(): Char
+function Char.code(): Int
+function Char.digit(): Int?
+private function Char.$shift(by: Int): Char
+function Char.$gap(other: Char): Int
 
-fun Range.toList(): List<Int>
-fun Range.size(): Int
-private fun Range.sum(): Int
-private fun Range.$step(by: Int): Range
-fun Range.isEmpty(): Bool
+function Range.toList(): List<Int>
+function Range.size(): Int
+private function Range.sum(): Int
+private function Range.$step(by: Int): Range
+function Range.isEmpty(): Bool
 
-fun String.size(): Int
-fun String.isEmpty(): Bool
-fun String.isNotEmpty(): Bool
-fun String.isBlank(): Bool
-fun String.isNotBlank(): Bool
-fun String.contains(part: String): Bool
-fun String.startsWith(part: String): Bool
-fun String.endsWith(part: String): Bool
-fun String.indexOf(part: String): Int?
-fun String.lastIndexOf(part: String): Int?
-fun String.first(): Char?
-fun String.last(): Char?
-fun String.take(count: Int): String
-fun String.drop(count: Int): String
-fun String.split(separator: String): List<String>
-fun String.lines(): List<String>
-fun String.words(): List<String>
-fun String.chars(): List<Char>
-fun String.trim(): String
-fun String.trimStart(): String
-fun String.trimEnd(): String
-fun String.removePrefix(part: String): String
-fun String.removeSuffix(part: String): String
-fun String.uppercase(): String
-fun String.lowercase(): String
-fun String.replace(old: String, new: String): String
-fun String.repeat(times: Int): String
-fun String.reversed(): String
-fun String.padStart(width: Int, with: String = " "): String
-fun String.padEnd(width: Int, with: String = " "): String
-fun String.toInt(): Int?
-fun String.toFloat(): Float?
-private fun String.$slice(numbers: Range): String
-private fun String.$cut(first: Int, last: Int, all: Bool): String
-private fun String.$charAt(index: Int): Char
+function String.size(): Int
+function String.isEmpty(): Bool
+function String.isNotEmpty(): Bool
+function String.isBlank(): Bool
+function String.isNotBlank(): Bool
+function String.contains(part: String): Bool
+function String.startsWith(part: String): Bool
+function String.endsWith(part: String): Bool
+function String.indexOf(part: String): Int?
+function String.lastIndexOf(part: String): Int?
+function String.first(): Char?
+function String.last(): Char?
+function String.take(count: Int): String
+function String.drop(count: Int): String
+function String.split(separator: String): List<String>
+function String.lines(): List<String>
+function String.words(): List<String>
+function String.chars(): List<Char>
+function String.toList(): List<Char>
+function String.trim(): String
+function String.trimStart(): String
+function String.trimEnd(): String
+function String.removePrefix(part: String): String
+function String.removeSuffix(part: String): String
+function String.uppercase(): String
+function String.lowercase(): String
+function String.replace(old: String, new: String): String
+function String.repeat(times: Int): String
+function String.reversed(): String
+function String.padStart(width: Int, with: String = " "): String
+function String.padEnd(width: Int, with: String = " "): String
+private function String.toInt(base: Int = 10): Int?
+function String.trimIndent(): String
+function String.toFloat(): Float?
+private function String.$slice(numbers: Range): String
+private function String.$cut(first: Int, last: Int, all: Bool): String
+private function String.$charAt(index: Int): Char
 
-fun <T> List<T>.size(): Int
-fun <T> List<T>.isEmpty(): Bool
-fun <T> List<T>.isNotEmpty(): Bool
-mut fun <T> List<T>.add(own item: T)
-mut fun <T> List<T>.addAll(items: List<T>)
-private mut fun <T> List<T>.insert(index: Int, own item: T)
-private mut fun <T> List<T>.removeAt(index: Int): T
-mut fun <T> List<T>.removeFirst(): T?
-mut fun <T> List<T>.removeLast(): T?
-mut fun <T> List<T>.remove(item: T): Bool
-mut fun <T> List<T>.clear()
-private mut fun <T> List<T>.swap(a: Int, b: Int)
-mut fun <T> List<T>.reverse()
-mut fun <T> List<T>.shuffle()
-mut fun <T: Comparable> List<T>.sortDescending()
-mut fun <T> List<T>.$keep(own these: List<Bool>): Bool
-mut fun <T: Comparable> List<T>.sort()
-mut fun <T, K: Comparable> List<T>.$sortByKeys(own keys: List<K>, down: Bool)
-fun <T: Comparable> List<T>.sorted(): List<T>
-fun <T: Comparable> List<T>.sortedDescending(): List<T>
-fun <T: Comparable> List<T>.max(): T?
-fun <T: Comparable> List<T>.min(): T?
-fun <T> List<T>.contains(item: T): Bool
-fun <T> List<T>.indexOf(item: T): Int?
-fun <T> List<T>.lastIndexOf(item: T): Int?
-fun <T> List<T>.indices(): Range
-fun <T> List<T>.lastIndex(): Int
-fun <T> List<T>.random(): T?
-fun <T> List<T>.shuffled(): List<T>
-fun <T> List<T>.get(index: Int): T?
-fun <T> List<T>.first(): T?
-fun <T> List<T>.last(): T?
-fun <T> List<T>.take(count: Int): List<T>
-fun <T> List<T>.drop(count: Int): List<T>
-fun <T> List<T>.takeLast(count: Int): List<T>
-fun <T> List<T>.dropLast(count: Int): List<T>
-fun <T> List<T>.reversed(): List<T>
-fun <T> List<T>.withIndex(): List<(Int, T)>
-fun <T, U> List<T>.zip(other: List<U>): List<(T, U)>
-private fun <T> List<T>.chunked(size: Int): List<List<T>>
-private fun <T> List<T>.windowed(size: Int): List<List<T>>
-fun <T> List<List<T>>.flatten(): List<T>
-fun <T> List<T?>.filterNotNull(): List<T>
-fun <T: Hashable> List<T>.toSet(): Set<T>
-fun <T: Hashable> List<T>.distinct(): List<T>
-fun <T> List<T>.joinToString(separator: String = ", "): String
-fun <T> List<T>.$concat(other: List<T>): List<T>
-fun <T> List<T>.$with(item: T): List<T>
-fun <T> List<T>.$without(others: List<T>): List<T>
-fun <T> List<T>.$butNot(item: T): List<T>
-private fun <T> List<T>.$cut(first: Int, last: Int, all: Bool): List<T>
-private fun <T> List<T>.$slice(numbers: Range): List<T>
-private fun List<Int>.sum(): Int
-private fun List<Float>.sum(): Float
-fun List<Float>.average(): Float
-fun List<Int>.average(): Float
-fun <K: Hashable, V> List<(K, V)>.toMap(): Map<K, V>
+function <T> List<T>.size(): Int
+function <T> List<T>.isEmpty(): Bool
+function <T> List<T>.isNotEmpty(): Bool
+mutate function <T> List<T>.add(own item: T)
+mutate function <T> List<T>.addFirst(own item: T)
+mutate function <T> List<T>.$takeAll(): List<T>
+mutate function <T> List<T>.sortWith(order: (T, T) -> Int)
+function <T> List<T>.sortedWith(order: (T, T) -> Int): List<T>
+mutate function <T> List<T>.addAll(items: List<T>)
+private mutate function <T> List<T>.insert(index: Int, own item: T)
+private mutate function <T> List<T>.removeAt(index: Int): T
+mutate function <T> List<T>.removeFirst(): T?
+mutate function <T> List<T>.removeLast(): T?
+mutate function <T> List<T>.remove(item: T): Bool
+mutate function <T> List<T>.clear()
+private mutate function <T> List<T>.swap(a: Int, b: Int)
+mutate function <T> List<T>.reverse()
+mutate function <T> List<T>.shuffle()
+mutate function <T: Comparable> List<T>.sortDescending()
+mutate function <T> List<T>.$keep(own these: List<Bool>): Bool
+mutate function <T: Comparable> List<T>.sort()
+mutate function <T, K: Comparable> List<T>.$sortByKeys(own keys: List<K>, down: Bool)
+function <T: Comparable> List<T>.sorted(): List<T>
+function <T: Comparable> List<T>.sortedDescending(): List<T>
+function <T: Comparable> List<T>.max(): T?
+function <T: Comparable> List<T>.min(): T?
+function <T> List<T>.contains(item: T): Bool
+function <T> List<T>.indexOf(item: T): Int?
+function <T> List<T>.lastIndexOf(item: T): Int?
+function <T> List<T>.indices(): Range
+function <T> List<T>.lastIndex(): Int
+function <T> List<T>.random(): T?
+function <T> List<T>.shuffled(): List<T>
+function <T> List<T>.get(index: Int): T?
+function <T> List<T>.first(): T?
+function <T> List<T>.last(): T?
+function <T> List<T>.take(count: Int): List<T>
+function <T> List<T>.drop(count: Int): List<T>
+function <T> List<T>.takeLast(count: Int): List<T>
+function <T> List<T>.dropLast(count: Int): List<T>
+function <T> List<T>.reversed(): List<T>
+function <T> List<T>.withIndex(): List<(Int, T)>
+function <T, U> List<T>.zip(other: List<U>): List<(T, U)>
+private function <T> List<T>.chunked(size: Int): List<List<T>>
+private function <T> List<T>.windowed(size: Int): List<List<T>>
+function <T> List<List<T>>.flatten(): List<T>
+function <T> List<T?>.filterNotNull(): List<T>
+function <T: Hashable> List<T>.toSet(): Set<T>
+function <T: Hashable> List<T>.distinct(): List<T>
+function <T> List<T>.joinToString(separator: String = ", "): String
+function <T> List<T>.$concat(other: List<T>): List<T>
+function <T> List<T>.$with(item: T): List<T>
+function <T> List<T>.$without(others: List<T>): List<T>
+function <T> List<T>.$butNot(item: T): List<T>
+private function <T> List<T>.$cut(first: Int, last: Int, all: Bool): List<T>
+private function <T> List<T>.$slice(numbers: Range): List<T>
+private function List<Int>.sum(): Int
+private function List<Float>.sum(): Float
+function List<Float>.average(): Float
+function List<Int>.average(): Float
+function <K: Hashable, V> List<(K, V)>.toMap(): Map<K, V>
 
-fun <K: Hashable, V> Map<K, V>.size(): Int
-fun <K: Hashable, V> Map<K, V>.isEmpty(): Bool
-fun <K: Hashable, V> Map<K, V>.isNotEmpty(): Bool
-fun <K: Hashable, V> Map<K, V>.get(key: K): V?
-fun <K: Hashable, V> Map<K, V>.containsKey(key: K): Bool
-mut fun <K: Hashable, V> Map<K, V>.remove(key: K): V?
-mut fun <K: Hashable, V> Map<K, V>.clear()
-fun <K: Hashable, V> Map<K, V>.$merge(other: Map<K, V>): Map<K, V>
-mut fun <K: Hashable, V> Map<K, V>.addAll(other: Map<K, V>)
-mut fun <K: Hashable, V> Map<K, V>.$set(own key: K, own value: V)
-fun <K: Hashable, V> Map<K, V>.keys(): List<K>
-fun <K: Hashable, V> Map<K, V>.values(): List<V>
-fun <K: Hashable, V> Map<K, V>.toList(): List<(K, V)>
+function <K: Hashable, V> Map<K, V>.size(): Int
+function <K: Hashable, V> Map<K, V>.isEmpty(): Bool
+function <K: Hashable, V> Map<K, V>.isNotEmpty(): Bool
+function <K: Hashable, V> Map<K, V>.get(key: K): V?
+function <K: Hashable, V> Map<K, V>.containsKey(key: K): Bool
+mutate function <K: Hashable, V> Map<K, V>.remove(key: K): V?
+mutate function <K: Hashable, V> Map<K, V>.clear()
+function <K: Hashable, V> Map<K, V>.$merge(other: Map<K, V>): Map<K, V>
+mutate function <K: Hashable, V> Map<K, V>.addAll(other: Map<K, V>)
+mutate function <K: Hashable, V> Map<K, V>.$set(own key: K, own value: V)
+function <K: Hashable, V> Map<K, V>.keys(): List<K>
+function <K: Hashable, V> Map<K, V>.values(): List<V>
+function <K: Hashable, V> Map<K, V>.toList(): List<(K, V)>
 
-fun <T: Hashable> Set<T>.size(): Int
-fun <T: Hashable> Set<T>.isEmpty(): Bool
-fun <T: Hashable> Set<T>.isNotEmpty(): Bool
-mut fun <T: Hashable> Set<T>.add(own item: T): Bool
-mut fun <T: Hashable> Set<T>.addAll(items: Set<T>)
-fun <T: Hashable> Set<T>.$with(item: T): Set<T>
-fun <T: Hashable> Set<T>.$butNot(item: T): Set<T>
-mut fun <T: Hashable> Set<T>.remove(item: T): Bool
-fun <T: Hashable> Set<T>.contains(item: T): Bool
-mut fun <T: Hashable> Set<T>.clear()
-fun <T: Hashable> Set<T>.toList(): List<T>
-fun <T: Hashable> Set<T>.union(other: Set<T>): Set<T>
-fun <T: Hashable> Set<T>.intersect(other: Set<T>): Set<T>
-fun <T: Hashable> Set<T>.minus(other: Set<T>): Set<T>
+function <T: Hashable> Set<T>.size(): Int
+function <T: Hashable> Set<T>.isEmpty(): Bool
+function <T: Hashable> Set<T>.isNotEmpty(): Bool
+mutate function <T: Hashable> Set<T>.add(own item: T): Bool
+mutate function <T: Hashable> Set<T>.addAll(items: Set<T>)
+function <T: Hashable> Set<T>.$with(item: T): Set<T>
+function <T: Hashable> Set<T>.$butNot(item: T): Set<T>
+mutate function <T: Hashable> Set<T>.remove(item: T): Bool
+function <T: Hashable> Set<T>.contains(item: T): Bool
+mutate function <T: Hashable> Set<T>.clear()
+function <T: Hashable> Set<T>.toList(): List<T>
+function <T: Hashable> Set<T>.union(other: Set<T>): Set<T>
+function <T: Hashable> Set<T>.intersect(other: Set<T>): Set<T>
+function <T: Hashable> Set<T>.minus(other: Set<T>): Set<T>
 
-private fun <T> Shared<T>.get(): T
-private fun <T> Shared<T>.set(own value: T)
-fun <T> Task<T>.wait(): T
-private fun <T> Channel<T>.send(own value: T)
-fun <T> Channel<T>.receive(): T?
-fun <T> Channel<T>.toList(): List<T>
-fun <T> Channel<T>.$offer(own value: T): Bool
-fun <T> Channel<T>.close()
+private function <T> Shared<T>.get(): T
+private function <T> Shared<T>.set(own value: T)
+function <T> Task<T>.wait(): T
+private function <T> Channel<T>.send(own value: T)
+function <T> Channel<T>.receive(): T?
+function <T> Channel<T>.toList(): List<T>
+function <T> Channel<T>.$offer(own value: T): Bool
+function <T> Channel<T>.close()

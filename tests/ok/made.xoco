@@ -1,0 +1,133 @@
+// as
+abstract class PetA(val name: String) { function hi(): String = "?" }
+class DogA(name: String, var age: Int) : PetA(name) { function bark(): String = "Woof $name"
+    mutate function older() { age++ } }
+class CatA(name: String) : PetA(name) {}
+function mainA() { var p: PetA = DogA("Rex", 3)
+    println((p as DogA).bark())
+    (p as DogA).older()
+    println((p as DogA).age)
+    val c = p.clone() as? CatA
+    println(c == null)
+    val d = p as DogA
+    println(d.age)
+    println(3 as Float); println(3.7 as Int); println('a' as Int); println(98 as Char)
+    val n = 7
+    println(n as Float / 2) }
+
+// as iface
+interface ShapeB { function area(): Float }
+class SqB(s: Float) : ShapeB { function area(): Float = s * s }
+function mainB() { val s: ShapeB = SqB(2.0)
+    val q = s as SqB
+    println(q.s) }
+
+// refs
+class DogC(val name: String, val age: Int = 1) { function bark(): String = "W $name"
+    function older(by: Int): Int = age + by
+    static function make(n: String): DogC = DogC(n, 9) }
+function halfC(n: Int): Int = n / 2
+function useC(f: (Int, Int) -> Int): Int = f(1, 2)
+function mainC() { val ds = [DogC("a", 2), DogC("b", 5)]
+    println(ds.map(DogC::name)); println(ds.map(DogC::bark)); println([4, 6].map(::halfC))
+    println(["x", "yy"].map(String::size)); println(["x"].map(String::uppercase))
+    val d = DogC("z", 3)
+    val f = d::older
+    println(f(4))
+    println(["q"].map(DogC::make)[0].age)
+    val mk = DogC::new
+    println(mk("n", 4).name)
+    println(ds.sortedBy(DogC::age).size) }
+
+// equals
+class AD(val x: Int, val y: Int) { override function equals(o: AD): Bool = x == o.x
+    override function hashCode(): Int = x
+    override function toString(): String = "A$x" }
+function mainD() { println(AD(1, 2) == AD(1, 3)); println([AD(1, 2)].contains(AD(1, 9))); println([AD(1, 2), AD(1, 3)].toSet().size); println(AD(4, 4)) }
+
+// equals family
+abstract class PE(val n: Int) { function equals(o: PE): Bool = n == o.n }
+class DE(n: Int, val z: Int) : PE(n) {}
+class CE(n: Int) : PE(n) { override function equals(o: PE): Bool = false }
+function mainE() { val a: PE = DE(1, 2)
+    val b: PE = CE(1)
+    println(a == b); println(b == a) }
+
+// override cmp
+class VF(val n: Int) : Comparable { override function compareTo(o: VF): Int = n - o.n }
+function mainF() { println(VF(1) < VF(2)) }
+
+// iterator
+class CountG(val n: Int) { function iterator(): List<Int> = [i for i in 1..n] }
+class GenG(val n: Int) { function iterator(): Channel<Int> { for (i in 1..n) yield i } }
+class DownG(var n: Int) { mutate function next(): Int? { if (n == 0) return null
+    n--
+    return n } }
+class PairsG(var n: Int) { mutate function next(): (Int, String)? { if (n == 0) return null
+    n--
+    return (n, "x") } }
+function mainG() { for (x in CountG(3)) print(x)
+    for (x in GenG(3)) print(x)
+    for (x in DownG(3)) { if (x == 1) continue
+        print(x) }
+    for ((a, b) in PairsG(2)) print("$a$b")
+    var d = DownG(5)
+    for (x in d) { if (x == 3) break }
+    println(d.n) }
+
+// neg not invoke
+class VH(val x: Int) { function unaryMinus(): VH = VH(0 - x)
+    function not(): Bool = x == 0
+    function invoke(k: Int): Int = x * k }
+class HH(val f: VH) { function go(): Int = f(3) }
+function mainH() { val v = VH(4)
+    println((-v).x); println(!v); println(v(2)); println(HH(VH(5)).go()) }
+
+// list wider
+abstract class PetI(val name: String) {}
+class DogI(name: String) : PetI(name) {}
+class CatI(name: String) : PetI(name) {}
+function namesI(ps: List<PetI>): String = ps.map { it.name }.joinToString()
+function mainI() { val ds = [DogI("a"), DogI("b")]
+    println(namesI(ds))
+    val m = ["x": DogI("q")]
+    val m2: Map<String, PetI> = m
+    println(m2.size)
+    val ps: List<PetI> = ds
+    println(ps.size) }
+
+// enum
+enum ColorJ { Red, Green
+    function nice(): String = name.lowercase() }
+enum ShapeJ { Circle(r: Float), Dot }
+enum PlanetJ(mass: Float) { Earth(5.9), Mars(0.6) }
+function mainJ() { println(ColorJ.Green.name); println(ColorJ.Green.ordinal); println(ColorJ.valueOf("Red")); println(ColorJ.valueOf("x")); println(ShapeJ.Circle(1.0).name); println(ColorJ.Red.nice()); println(PlanetJ.Mars.name); println(PlanetJ.Mars.mass)
+    for (c in ColorJ.values()) print(c.ordinal) }
+
+// super iface
+interface AK { function a(): String = "A" }
+interface BK { function a2(): String = "B" }
+class CK : AK, BK { override function a(): String = "C" + super < AK >.a() + super < BK >.a2() }
+function mainK() { println(CK().a()) }
+
+// move then as
+abstract class PetL(val name: String) {}
+class DogL(name: String, var toys: List<Int>) : PetL(name) {}
+function mainL() { val p: PetL = DogL("a", [1])
+    println((p as DogL).name); println((p as DogL).toys.size); for (t in (p as DogL).toys) print(t)
+    println(p.name) }
+
+function main() {
+    mainA()
+    mainB()
+    mainC()
+    mainD()
+    mainE()
+    mainF()
+    mainG()
+    mainH()
+    mainI()
+    mainJ()
+    mainK()
+    mainL()
+}

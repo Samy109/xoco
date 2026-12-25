@@ -73,6 +73,8 @@ pub enum BinOp {
     BitXor,
     Shl,
     Shr,
+    /// `>>>`, which fills up with zeros
+    Ushr,
     Eq,
     Ne,
     Lt,
@@ -154,6 +156,14 @@ pub enum EK {
     Field { obj: Box<Expr>, name: Name, safe: bool },
     Index(Box<Expr>, Box<Expr>),
     NotNull(Box<Expr>),
+    /// `value as Type`, or `value as? Type`, which gives `null` if it is something else
+    As(Box<Expr>, Type, bool),
+    /// `Dog::name` or `dog::bark`: a function to hand over
+    Refer(Box<Expr>, Name),
+    /// `i++`: what it does, and the same with the value it gives
+    Step(Box<Stmt>, Box<Expr>),
+    /// `val a: Int`, which gets its value later.
+    Later,
     Lambda(Lambda),
     If { cond: Box<Expr>, then: Box<Expr>, els: Option<Box<Expr>> },
     When { mode: Mode, subject: Option<Box<Expr>>, arms: Vec<Arm> },
@@ -353,6 +363,8 @@ pub struct Class {
     /// `: Shape by inner`: what `inner` does for this class.
     pub helpers: Vec<(Type, Name)>,
     pub methods: Vec<Fun>,
+    /// Fields that get their value in `init`, or `late`.
+    pub late: Vec<String>,
     /// `static val`, with whether it is private and protected.
     pub statics: Vec<(Global, bool, bool)>,
 }

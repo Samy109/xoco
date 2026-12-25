@@ -1,12 +1,12 @@
 import counting
 
-fun show(c: Counter, by: Int) {
+function show(c: Counter, by: Int) {
     try { c.add(by); println("now ${c.total()}") } catch (e) {
         when (e) { TooBig(l) -> println("over $l"); Odd -> println("odd") }
     }
 }
 
-fun main() {
+function main() {
     val c = Counter(10)
     show(c, 5); show(c, 6); show(c, 990)
     val tasks = [spawn { for (_ in 1..100) { try { c.add(2) } catch (e) { } } } for _ in 1..4]

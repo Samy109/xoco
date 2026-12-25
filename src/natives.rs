@@ -110,14 +110,14 @@ impl Gen<'_> {
         if !d.tparams.is_empty() || d.is_abstract || self.p.in_family(id) || d.name.starts_with('$') {
             return String::new();
         }
-        let list = |fs: &[(String, Ty)]| (fs.iter().map(|(n, t)| format!("a_{n}: impl rt::Out<{}>, ", self.ty(t))).collect::<String>(), |boxed: bool, n: &str| if boxed { format!("Box::new(rt::Out::taken(a_{n}))") } else { format!("rt::Out::taken(a_{n})") });
+        let list = |fs: &[(String, Ty)]| (fs.iter().map(|(n, t)| format!("a_{n}: impl rt::Out<{}>, ", self.ty(t))).collect::<String>(), |f: Option<&FieldDef>, n: &str| { let v = format!("rt::Out::taken(a_{n})"); f.map_or(v.clone(), |f| crate::codegen::box_new(f, v)) });
         let plain = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>();
         let mut out = format!("impl {n} {{ ");
         if d.is_enum {
             for (v, var) in d.variants.iter().enumerate() {
                 let fs: Vec<_> = var.fields.iter().map(|f| (plain(&f.name), f.ty.clone())).collect();
                 let (ps, get) = list(&fs);
-                let set: String = var.fields.iter().enumerate().map(|(i, f)| format!("{}: {}, ", self.field(id, v, i), get(f.boxed, &plain(&f.name)))).collect();
+                let set: String = var.fields.iter().enumerate().map(|(i, f)| format!("{}: {}, ", self.field(id, v, i), get(Some(f), &plain(&f.name)))).collect();
                 write!(out, "pub fn {}({ps}) -> Self {{ {n}::V{v} {{ {set} }} }} ", var.name).unwrap();
             }
             let arms: String = d.variants.iter().enumerate().map(|(v, x)| format!("{n}::V{v} {{ .. }} => {:?}, ", x.name)).collect();
@@ -126,9 +126,9 @@ impl Gen<'_> {
             let ps: Vec<_> = d.params.iter().map(|p| (plain(&p.name), p.ty.clone())).collect();
             let (ps, get) = list(&ps);
             let made = if self.p.has_new(id) {
-                format!("new_{n}({})", d.params.iter().map(|p| get(false, &plain(&p.name))).collect::<Vec<_>>().join(", "))
+                format!("new_{n}({})", d.params.iter().map(|p| get(None, &plain(&p.name))).collect::<Vec<_>>().join(", "))
             } else {
-                let set: String = d.variants[0].fields.iter().enumerate().map(|(i, f)| format!("{}: {}, ", self.field(id, 0, i), get(f.boxed, &plain(&f.name)))).collect();
+                let set: String = d.variants[0].fields.iter().enumerate().map(|(i, f)| format!("{}: {}, ", self.field(id, 0, i), get(Some(f), &plain(&f.name)))).collect();
                 format!("{n} {{ {set}mark: std::marker::PhantomData }}")
             };
             write!(out, "pub fn new({ps}) -> Self {{ {made} }} ").unwrap();

@@ -13,7 +13,7 @@ enum Bit<'a> {
     Line,
 }
 
-const SYMS: &[&str] = &["..<", "...", "?.", "?:", "!!", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<", "++", "--"];
+const SYMS: &[&str] = &["..<", "...", ">>>", "<<=", "?.", "?:", "!!", "..", "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", "++", "--", "::"];
 
 /// The end of a piece of text that starts at `i`, also with `${ "..." }` in it.
 fn text_end(s: &str, i: usize) -> usize {
@@ -94,7 +94,7 @@ fn bits(s: &str) -> Vec<Bit<'_>> {
             e
         } else if c.is_alphabetic() || c == '_' {
             let e = end(s, i, &|c| c.is_alphanumeric() || c == '_');
-            out.push(Bit::Word(&s[i..e]));
+            out.push(Bit::Word(lexer::short(&s[i..e])));
             e
         } else {
             let n = SYMS.iter().find(|x| s[i..].starts_with(**x)).map_or(c.len_utf8(), |x| x.len());
@@ -227,7 +227,8 @@ pub fn format_with(src: &str, width: usize) -> String {
         }
         fresh = false;
         match x {
-            Bit::Word(s) | Bit::Sym(s) | Bit::Fixed(s) | Bit::Comment(s) => out.push_str(s),
+            Bit::Word(s) => out.push_str(lexer::spelled(s)),
+            Bit::Sym(s) | Bit::Fixed(s) | Bit::Comment(s) => out.push_str(s),
             Bit::Line => unreachable!(),
         }
         if matches!(x, Bit::Sym("(" | "[" | "{")) {
@@ -270,7 +271,7 @@ fn gap(b: &[Bit], angle: &[bool], i: usize, open: &[(bool, bool)], head: &str) -
     let (p, x) = (&b[i - 1], &b[i]);
     let value = |b: &Bit| matches!(b, Bit::Fixed(_) | Bit::Sym(")" | "]" | "}" | "!!")) || matches!(b, Bit::Word(w) if !matches!(*w, "return" | "in" | "if" | "else" | "when" | "while" | "throw" | "is" | "own" | "mut" | "try"));
     // A `-` that belongs to the number behind it.
-    let sign = |j: usize| matches!(b[j], Bit::Sym("-" | "+" | "!")) && (b[j] == Bit::Sym("!") || j == 0 || !value(&b[j - 1]) && !matches!(b[j - 1], Bit::Sym("?" | ">")));
+    let sign = |j: usize| matches!(b[j], Bit::Sym("-" | "+" | "!" | "~")) && (matches!(b[j], Bit::Sym("!" | "~")) || j == 0 || !value(&b[j - 1]) && !matches!(b[j - 1], Bit::Sym("?" | ">")));
     let typed = |j: usize| angle[j];
     match (p, x) {
         (_, Bit::Comment(_)) | (Bit::Comment(_), _) => true,
@@ -281,6 +282,8 @@ fn gap(b: &[Bit], angle: &[bool], i: usize, open: &[(bool, bool)], head: &str) -
         (Bit::Sym(">"), Bit::Sym("(" | ")" | "," | "?" | "." | ">" | "]" | "?.")) if typed(i - 1) => false,
         (_, Bit::Sym("," | ";" | ")" | "]" | "." | "?." | "!!" | "?" | "..." | "++" | "--")) => false,
         (Bit::Sym("(" | "[" | "." | "?."), _) => false,
+        (_, Bit::Sym("::")) => !value(p) && !matches!(p, Bit::Sym(">")),
+        (Bit::Sym("::"), _) => false,
         (_, Bit::Sym(".." | "..<")) | (Bit::Sym(".." | "..<"), _) => false,
         (Bit::Sym("++" | "--"), Bit::Word(_)) if i < 2 || !value(&b[i - 2]) => false,
         // `class Dog : Animal`, but `name: String`
@@ -290,7 +293,7 @@ fn gap(b: &[Bit], angle: &[bool], i: usize, open: &[(bool, bool)], head: &str) -
             in_class || nested && matches!(p, Bit::Word(_) | Bit::Sym(")" | ">"))
         }
         (Bit::Sym(":"), _) => !(i >= 2 && matches!(b[i - 2], Bit::Sym("["))),
-        (Bit::Sym("-" | "+" | "!"), _) if sign(i - 1) => false,
+        (Bit::Sym("-" | "+" | "!" | "~"), _) if sign(i - 1) => false,
         (Bit::Word(w), Bit::Sym("(")) => matches!(*w, "if" | "for" | "while" | "when" | "return" | "in" | "catch" | "else" | "throw" | "is" | "throws" | "own" | "mut" | "fun") || (*w == "private" && head == "class") || (*w == "try"),
         (Bit::Sym(")" | "]" | "}") | Bit::Fixed(_), Bit::Sym("(")) => false,
         (_, Bit::Sym("[")) => !value(p),
@@ -305,10 +308,10 @@ mod tests {
     #[test]
     fn looks() {
         let all = [
-            ("fun main(){\nval x=1+2\n  println( x )\n}", "fun main() {\n    val x = 1 + 2\n    println(x)\n}\n"),
+            ("fun main(){\nval x=1+2\n  println( x )\n}", "function main() {\n    val x = 1 + 2\n    println(x)\n}\n"),
             ("val a : List<Int> = [ 1,2 , -3 ]", "val a: List<Int> = [1, 2, -3]\n"),
-            ("class Dog( name:String ):Animal(name){\n\n\n  fun bark( ) :Int=-1\n\n\n  val m=[\"a\":1]\n}", "class Dog(name: String) : Animal(name) {\n    fun bark(): Int = -1\n\n    val m = [\"a\": 1]\n}\n"),
-            ("if(a<b&&!c){ f( mut x ) }else{ y++ }", "if (a < b && !c) { f(mut x) } else { y++ }\n"),
+            ("class Dog( name:String ):Animal(name){\n\n\n  fun bark( ) :Int=-1\n\n\n  val m=[\"a\":1]\n}", "class Dog(name: String) : Animal(name) {\n    function bark(): Int = -1\n\n    val m = [\"a\": 1]\n}\n"),
+            ("if(a<b&&!c){ f( mut x ) }else{ y++ }", "if (a < b && !c) { f(mutate x) } else { y++ }\n"),
             ("for(i in 0 ..< 3)print(xs [i])", "for (i in 0..<3) print(xs[i])\n"),
             ("val s = \"a ${ x+1 }  b\" // hi", "val s = \"a ${ x+1 }  b\" // hi\n"),
             ("val f = xs\n.map{it*2}\n.filter{ x->x>2 }", "val f = xs\n    .map { it * 2 }\n    .filter { x -> x > 2 }\n"),
@@ -317,7 +320,7 @@ mod tests {
             ("class Box<T>(T item){\n<R>R open((T)->R how){}\nstatic <A>A id(own A a)=a\n}", "class Box<T>(T item) {\n    <R> R open((T) -> R how) {}\n    static <A> A id(own A a) = a\n}\n"),
             ("class Dog(var name:String):Animal(name){\nval a :Int=1\n}", "class Dog(var name: String) : Animal(name) {\n    val a: Int = 1\n}\n"),
             ("public class Dog(String name):Animal(name){}", "public class Dog(String name) : Animal(name) {}\n"),
-            ("fun <T:Comparable>top(xs:List<T>):T?=xs.max()", "fun <T: Comparable> top(xs: List<T>): T? = xs.max()\n"),
+            ("fun <T:Comparable>top(xs:List<T>):T?=xs.max()", "function <T: Comparable> top(xs: List<T>): T? = xs.max()\n"),
         ];
         for (a, b) in all {
             assert_eq!(format(a), b);

@@ -131,6 +131,8 @@ impl<T: XShow + ?Sized> XShow for &mut T {
 pub trait XT: Clone + PartialEq + XShow + Send + Sync + 'static {}
 impl<T: Clone + PartialEq + XShow + Send + Sync + 'static> XT for T {}
 pub trait XOrd {
+    /// Does a `compareTo` that somebody wrote decide?
+    const OWN: bool = true;
     fn xcmp(&self, o: &Self) -> Ordering;
 }
 
@@ -163,6 +165,33 @@ impl XShow for () {
     fn show(&self, o: &mut String) {
         o.push_str("Unit")
     }
+}
+/// A field that may hold another object of its own class. `null` needs no memory.
+#[derive(Clone)]
+pub struct Nul<T>(Option<Box<Option<T>>>);
+impl<T: 'static> Nul<T> {
+    const NONE: &'static Option<T> = &None;
+    #[inline(always)]
+    pub fn new(v: Option<T>) -> Self { Nul(if v.is_some() { Some(Box::new(v)) } else { None }) }
+    #[inline(always)]
+    pub fn out(self) -> Option<T> { self.0.and_then(|b| *b) }
+}
+impl<T: 'static> std::ops::Deref for Nul<T> {
+    type Target = Option<T>;
+    #[inline(always)]
+    fn deref(&self) -> &Option<T> { match &self.0 { Some(b) => b, None => Self::NONE } }
+}
+impl<T: 'static> std::ops::DerefMut for Nul<T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Option<T> { self.0.get_or_insert_with(|| Box::new(None)) }
+}
+impl<T: PartialEq + 'static> PartialEq for Nul<T> { fn eq(&self, o: &Self) -> bool { **self == **o } }
+impl<T: Eq + 'static> Eq for Nul<T> {}
+impl<T: Hash + 'static> Hash for Nul<T> { fn hash<H: Hasher>(&self, h: &mut H) { (**self).hash(h) } }
+impl<T: 'static> XShow for Nul<T> where Option<T>: XShow {
+    fn show(&self, o: &mut String) { (**self).show(o) }
+    fn show_in(&self, o: &mut String) { (**self).show_in(o) }
+    fn kids(&self, f: &mut dyn FnMut(&str, &dyn XShow)) { (**self).kids(f) }
 }
 impl<T: XShow + ?Sized> XShow for Box<T> {
     fn show(&self, o: &mut String) {
@@ -220,6 +249,7 @@ macro_rules! tuples {
             fn kids(&self, f: &mut dyn FnMut(&str, &dyn XShow)) { $( f(concat!(".", $i), &self.$i); )+ }
         }
         impl<$($n: XOrd),+> XOrd for ($($n,)+) {
+            const OWN: bool = $($n::OWN)||+;
             fn xcmp(&self, o: &Self) -> Ordering {
                 Ordering::Equal$(.then_with(|| self.$i.xcmp(&o.$i)))+
             }
@@ -233,10 +263,11 @@ tuples!(A 0, B 1, C 2, D 3);
 tuples!(A 0, B 1, C 2, D 3, E 4);
 tuples!(A 0, B 1, C 2, D 3, E 4, F 5);
 macro_rules! ord {
-    ($($t:ty),*) => { $(impl XOrd for $t { fn xcmp(&self, o: &Self) -> Ordering { self.cmp(o) } })* };
+    ($($t:ty),*) => { $(impl XOrd for $t { const OWN: bool = false; fn xcmp(&self, o: &Self) -> Ordering { self.cmp(o) } })* };
 }
 ord!(i64, bool, char, XStr);
 impl XOrd for f64 {
+    const OWN: bool = false;
     fn xcmp(&self, o: &Self) -> Ordering {
         self.partial_cmp(o).unwrap_or_else(|| self.total_cmp(o))
     }
@@ -297,6 +328,10 @@ pub fn shl(a: i64, b: i64, loc: usize) -> i64 {
 pub fn shr(a: i64, b: i64, loc: usize) -> i64 {
     if !(0..64).contains(&b) { fail("a shift must be between 0 and 63", loc) }
     a >> b
+}
+pub fn ushr(a: i64, b: i64, loc: usize) -> i64 {
+    if !(0..64).contains(&b) { fail("a shift must be between 0 and 63", loc) }
+    ((a as u64) >> b) as i64
 }
 pub fn int_toFloat(a: i64) -> f64 { a as f64 }
 pub fn int_toChar(a: i64) -> char { u32::try_from(a).ok().and_then(char::from_u32).unwrap_or('\u{fffd}') }
@@ -443,7 +478,37 @@ pub fn str_reversed(s: &XStr) -> XStr { owned(s.as_str().chars().rev().collect()
 fn pad(s: &XStr, w: i64, with: &XStr) -> String { with.as_str().chars().cycle().take((w - str_size(s)).max(0) as usize).collect() }
 pub fn str_padStart(s: &XStr, w: i64, with: &XStr) -> XStr { owned(pad(s, w, with) + s.as_str()) }
 pub fn str_padEnd(s: &XStr, w: i64, with: &XStr) -> XStr { owned(s.as_str().to_string() + &pad(s, w, with)) }
-pub fn str_toInt(s: &XStr) -> Option<i64> { s.as_str().trim().parse().ok() }
+pub fn str_toInt(s: &XStr, base: i64, loc: usize) -> Option<i64> {
+    if base == 10 { return s.as_str().trim().parse().ok(); }
+    i64::from_str_radix(s.as_str().trim(), radix(base, loc)).ok()
+}
+fn radix(base: i64, loc: usize) -> u32 {
+    if !(2..=36).contains(&base) { fail("the base of a number must be from 2 to 36", loc) }
+    base as u32
+}
+pub fn int_toString(n: i64, base: i64, loc: usize) -> XStr {
+    if base == 10 { return owned(n.to_string()); }
+    let base = radix(base, loc) as u64;
+    let (mut rest, mut out) = (n.unsigned_abs(), vec![]);
+    loop {
+        out.push(char::from_digit((rest % base) as u32, base as u32).unwrap());
+        rest /= base;
+        if rest == 0 { break; }
+    }
+    if n < 0 { out.push('-'); }
+    owned(out.iter().rev().collect())
+}
+/// Takes away the spaces that all lines start with, and an empty first and last line.
+pub fn str_trimIndent(s: &XStr) -> XStr {
+    let mut lines: Vec<&str> = s.as_str().lines().collect();
+    let blank = |l: Option<&&str>| l.is_some_and(|l| l.trim().is_empty());
+    if blank(lines.first()) { lines.remove(0); }
+    if blank(lines.last()) { lines.pop(); }
+    let start = |l: &str| l.chars().take_while(|c| c.is_whitespace()).count();
+    let least = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| start(l)).min().unwrap_or(0);
+    owned(lines.iter().map(|l| l.chars().skip(least).collect::<String>()).collect::<Vec<_>>().join("\n"))
+}
+pub fn str_toList(s: &XStr) -> Vec<char> { str_chars(s) }
 pub fn str_toFloat(s: &XStr) -> Option<f64> { s.as_str().trim().parse().ok() }
 pub fn str_x_charAt(s: &XStr, i: i64, loc: usize) -> char {
     let n = str_size(s);
@@ -538,6 +603,21 @@ pub fn int_x_inRange(a: i64, r: XRange) -> bool {
 // ---- anything ----
 pub fn any_x_take<T>(x: &mut Option<T>) -> Option<T> { x.take() }
 pub fn any_toString<T: XShow>(v: &T) -> XStr { owned(text(v)) }
+pub fn any_compareTo<T: XOrd>(a: &T, b: &T) -> i64 { a.xcmp(b) as i64 }
+pub fn any_equals<T: PartialEq>(a: &T, b: &T) -> bool { a == b }
+pub fn any_hashCode<T: Hash>(v: &T) -> i64 { let mut h = JavaHash(0); v.hash(&mut h); h.0 as i64 }
+/// The numbers that Java gives for plain text and whole numbers, and the same ones every time.
+struct JavaHash(i32);
+impl Hasher for JavaHash {
+    fn finish(&self) -> u64 { self.0 as u64 }
+    fn write(&mut self, bytes: &[u8]) { for b in bytes { self.write_u32(*b as u32) } }
+    /// Rust ends every text with 0xff, which is in no text.
+    fn write_u8(&mut self, n: u8) { if n != 0xff { self.write_u32(n as u32) } }
+    fn write_u32(&mut self, n: u32) { self.0 = self.0.wrapping_mul(31).wrapping_add(n as i32) }
+    fn write_u64(&mut self, n: u64) { self.write_u32((n ^ n >> 32) as u32) }
+    fn write_i64(&mut self, n: i64) { let sign = (n >> 63) as u64; self.write_u32((n as u64 ^ (n as u64 >> 32) ^ (sign & 0xffff_ffff)) as u32) }
+    fn write_usize(&mut self, n: usize) { self.write_u64(n as u64) }
+}
 pub fn any_clone<T: Clone>(v: &T) -> T { v.clone() }
 pub fn any_coerceIn<T: XOrd + Clone>(v: &T, a: T, b: T) -> T { if v.xcmp(&a).is_lt() { a } else if v.xcmp(&b).is_gt() { b } else { v.clone() } }
 pub fn any_x_within<T: XOrd>(v: &T, a: T, b: T) -> bool { a.xcmp(v).is_le() && v.xcmp(&b).is_le() }
@@ -547,6 +627,13 @@ pub fn some<T>(v: Option<T>, loc: usize) -> T {
     match v {
         Some(v) => v,
         None => fail("`!!` was used on something that is null", loc),
+    }
+}
+
+pub fn given<T>(v: Option<T>, name: &str, loc: usize) -> T {
+    match v {
+        Some(v) => v,
+        None => fail(&format!("`{name}` is used before it got a value"), loc),
     }
 }
 
@@ -567,6 +654,29 @@ pub fn list_at<T>(v: &Vec<T>, i: i64, loc: usize) -> &T {
 pub fn list_at_mut<T>(v: &mut Vec<T>, i: i64, loc: usize) -> &mut T {
     let n = v.len();
     match v.get_mut(i as usize) { Some(x) => x, None => no_item(i, n, loc) }
+}
+/// The same for a list that a loop holds. `steps` are the indexes that led to it, each with the
+/// size of the list it goes into: if one of those was wrong, that is what gets reported.
+#[inline(always)]
+pub fn part_at<'a, T>(v: &'a [T], i: i64, steps: &[(i64, usize)], loc: usize) -> &'a T {
+    match v.get(i as usize) { Some(x) => x, None => no_part(i, v.len(), steps, loc) }
+}
+#[inline(always)]
+pub fn part_at_mut<'a, T>(v: &'a mut [T], i: i64, steps: &[(i64, usize)], loc: usize) -> &'a mut T {
+    let n = v.len();
+    match v.get_mut(i as usize) { Some(x) => x, None => no_part(i, n, steps, loc) }
+}
+#[inline(always)]
+pub fn part_of<T>(v: &[Vec<T>], i: i64) -> &[T] { v.get(i as usize).map_or(&[], |x| &x[..]) }
+#[inline(always)]
+pub fn part_of_mut<T>(v: &mut [Vec<T>], i: i64) -> &mut [T] { v.get_mut(i as usize).map_or(&mut [], |x| &mut x[..]) }
+#[cold]
+#[inline(never)]
+fn no_part(i: i64, n: usize, steps: &[(i64, usize)], loc: usize) -> ! {
+    for (at, size) in steps {
+        if *at as usize >= *size { no_item(*at, *size, loc) }
+    }
+    no_item(i, n, loc)
 }
 pub fn list_end<T>(v: &Vec<T>, i: i64, loc: usize) -> &T {
     let n = v.len();
@@ -602,19 +712,52 @@ pub fn list_swap<T>(v: &mut Vec<T>, a: i64, b: i64, loc: usize) {
     v.swap(a, b)
 }
 pub fn list_reverse<T>(v: &mut Vec<T>) { v.reverse() }
-pub fn list_sort<T: XOrd>(v: &mut Vec<T>) { v.sort_by(|a, b| a.xcmp(b)) }
-pub fn list_sortDescending<T: XOrd>(v: &mut Vec<T>) { v.sort_by(|a, b| b.xcmp(a)) }
+pub fn int_x_filled<T: Clone>(n: i64, x: &T) -> Vec<T> { vec![x.clone(); n.max(0) as usize] }
+pub fn list_addFirst<T>(v: &mut Vec<T>, x: T) { v.insert(0, x) }
+pub fn list_x_takeAll<T>(v: &mut Vec<T>) -> Vec<T> { std::mem::take(v) }
+/// Rust's own sorting is fastest, but it may give up when somebody's `compareTo`
+/// contradicts itself. This one always ends, with every item still there.
+fn merge<T>(v: &mut Vec<T>, less: &dyn Fn(&T, &T) -> bool) {
+    let mut all: Vec<Option<T>> = v.drain(..).map(Some).collect();
+    let n = all.len();
+    let mut at: Vec<usize> = (0..n).collect();
+    let mut to = at.clone();
+    let mut width = 1;
+    while width < n {
+        for lo in (0..n).step_by(2 * width) {
+            let (mid, hi) = ((lo + width).min(n), (lo + 2 * width).min(n));
+            let (mut a, mut b) = (lo, mid);
+            for slot in &mut to[lo..hi] {
+                let right = b < hi && (a == mid || less(all[at[b]].as_ref().unwrap(), all[at[a]].as_ref().unwrap()));
+                let from = if right { &mut b } else { &mut a };
+                *slot = at[*from];
+                *from += 1;
+            }
+        }
+        std::mem::swap(&mut at, &mut to);
+        width *= 2;
+    }
+    v.extend(at.into_iter().map(|i| all[i].take().unwrap()));
+}
+fn order<T, K: XOrd>(v: &mut Vec<T>, key: impl Fn(&T) -> &K, down: bool) {
+    let cmp = |a: &T, b: &T| if down { key(b).xcmp(key(a)) } else { key(a).xcmp(key(b)) };
+    if K::OWN { merge(v, &|a, b| cmp(a, b).is_lt()) } else { v.sort_by(cmp) }
+}
+pub fn list_sort<T: XOrd>(v: &mut Vec<T>) { order(v, |x| x, false) }
+pub fn list_sortDescending<T: XOrd>(v: &mut Vec<T>) { order(v, |x| x, true) }
+pub fn list_sortWith<T>(v: &mut Vec<T>, f: &dyn Fn(&T, &T) -> i64) { merge(v, &|a, b| f(a, b) < 0) }
+pub fn list_sortedWith<T: Clone>(v: &Vec<T>, f: &dyn Fn(&T, &T) -> i64) -> Vec<T> { let mut v = v.clone(); list_sortWith(&mut v, f); v }
 pub fn list_shuffle<T>(v: &mut Vec<T>) { for i in (1..v.len()).rev() { v.swap(i, below(i + 1)) } }
 pub fn list_shuffled<T: Clone>(v: &Vec<T>) -> Vec<T> { let mut v = v.clone(); list_shuffle(&mut v); v }
 pub fn list_random<T: Clone>(v: &Vec<T>) -> Option<T> { if v.is_empty() { None } else { Some(v[below(v.len())].clone()) } }
 pub fn list_x_keep<T>(v: &mut Vec<T>, these: Vec<bool>) -> bool { let n = v.len(); let mut k = these.into_iter(); v.retain(|_| k.next().unwrap_or(true)); v.len() < n }
 pub fn list_x_sortByKeys<T, K: XOrd>(v: &mut Vec<T>, keys: Vec<K>, down: bool) {
     let mut all: Vec<(K, T)> = keys.into_iter().zip(v.drain(..)).collect();
-    all.sort_by(|a, b| if down { b.0.xcmp(&a.0) } else { a.0.xcmp(&b.0) });
+    order(&mut all, |x| &x.0, down);
     v.extend(all.into_iter().map(|x| x.1));
 }
 pub fn list_sorted<T: XOrd + Clone>(v: &Vec<T>) -> Vec<T> { let mut v = v.clone(); list_sort(&mut v); v }
-pub fn list_sortedDescending<T: XOrd + Clone>(v: &Vec<T>) -> Vec<T> { let mut v = v.clone(); v.sort_by(|a, b| b.xcmp(a)); v }
+pub fn list_sortedDescending<T: XOrd + Clone>(v: &Vec<T>) -> Vec<T> { let mut v = v.clone(); list_sortDescending(&mut v); v }
 pub fn list_max<T: XOrd + Clone>(v: &Vec<T>) -> Option<T> { v.iter().max_by(|a, b| a.xcmp(b)).cloned() }
 pub fn list_min<T: XOrd + Clone>(v: &Vec<T>) -> Option<T> { v.iter().min_by(|a, b| a.xcmp(b)).cloned() }
 pub fn list_contains<T: PartialEq>(v: &Vec<T>, x: &T) -> bool { v.contains(x) }
@@ -790,6 +933,34 @@ pub fn fn_readLine() -> Option<XStr> {
 pub fn fn_ask(q: &XStr) -> XStr { write_out(q.as_str()); fn_readLine().unwrap_or(lit("")) }
 pub fn fn_args() -> Vec<XStr> { std::env::args().skip(1).map(owned).collect() }
 pub fn fn_clock() -> f64 { START.elapsed().as_secs_f64() }
+pub fn fn_x_now() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    match SystemTime::now().duration_since(UNIX_EPOCH) { Ok(d) => d.as_millis() as i64, Err(e) => -(e.duration().as_millis() as i64) }
+}
+/// How many seconds the clocks here are ahead of UTC at this moment.
+#[cfg(windows)]
+pub fn fn_x_zone(at: i64) -> i64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FileTimeToSystemTime(a: *const u64, b: *mut [u16; 8]) -> i32;
+        fn SystemTimeToFileTime(a: *const [u16; 8], b: *mut u64) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(zone: *const u8, a: *const [u16; 8], b: *mut [u16; 8]) -> i32;
+    }
+    let ticks = (at + 11_644_473_600) as u64 * 10_000_000;
+    let (mut utc, mut here, mut out) = ([0u16; 8], [0u16; 8], 0u64);
+    // All of these only fill in what they are given, and say whether that worked.
+    let ok = unsafe { FileTimeToSystemTime(&ticks, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut here) != 0 && SystemTimeToFileTime(&here, &mut out) != 0 };
+    if ok { (out as i64 - ticks as i64) / 10_000_000 } else { 0 }
+}
+#[cfg(not(windows))]
+pub fn fn_x_zone(at: i64) -> i64 {
+    // A `struct tm`: nine numbers, then the offset, then a name; with room to spare.
+    #[repr(C)]
+    struct Tm { parts: [i32; 9], offset: std::ffi::c_long, name: *const u8, more: [u64; 4] }
+    unsafe extern "C" { fn localtime_r(at: *const i64, out: *mut Tm) -> *mut Tm; }
+    let mut tm = Tm { parts: [0; 9], offset: 0, name: std::ptr::null(), more: [0; 4] };
+    if unsafe { localtime_r(&at, &mut tm) }.is_null() { 0 } else { tm.offset as i64 }
+}
 pub fn fn_sleep(ms: i64) { std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64)) }
 /// 64 random bits (splitmix64).
 fn bits() -> u64 {

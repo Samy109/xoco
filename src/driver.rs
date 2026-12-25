@@ -8,6 +8,10 @@ use std::process::Command;
 use std::rc::Rc;
 
 pub const PRELUDE: &str = include_str!("../runtime/prelude.xoco");
+/// Modules that come with Xoco: `import time` finds them if there is no file with that name.
+pub const MODULES: &[(&str, &str)] = &[("collections", include_str!("../runtime/collections.xoco")), ("time", include_str!("../runtime/time.xoco"))];
+/// Their files are only called this; they are inside the compiler.
+pub const OWN: &str = "<xoco>";
 const RUNTIME: &str = include_str!("../runtime/rt.rs");
 const DEBUG: &str = include_str!("../runtime/debug.rs");
 
@@ -54,9 +58,19 @@ fn shown(p: &Path) -> String {
     p.display().to_string().replace('\\', "/")
 }
 
+/// The text of a module that comes with Xoco, called `<xoco>/time.xoco` for example.
+pub fn own_text(p: &Path) -> Option<&'static str> {
+    let n = p.strip_prefix(OWN).ok()?;
+    MODULES.iter().find(|m| n == Path::new(m.0).with_extension("xoco")).map(|m| m.1)
+}
+
 /// Run the whole front end on a program and everything it imports.
 pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
+    let own = own_text;
     let read = |p: &Path| -> Result<String, String> {
+        if let Some(t) = own(p) {
+            return Ok(t.into());
+        }
         match ask.text.and_then(|t| t(p)) {
             Some(t) => Ok(t),
             None => std::fs::read_to_string(p).map_err(|e| format!("cannot open {}: {e}", p.display())),
@@ -79,7 +93,7 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
     let mut todo = vec![(1u16, entry.to_path_buf())];
     let mut diags = vec![];
     let mut mended = false;
-    // All files first: an `infix fun` in one changes how another is read.
+    // All files first: an `infix function` in one changes how another is read.
     let mut texts = vec![];
     let mut infix = HashSet::new();
     while let Some((id, path)) = todo.pop() {
@@ -87,7 +101,7 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         if let (1, Some(at)) = (id, ask.hole) {
             text.insert(at.min(text.len()), check::HOLE);
         }
-        let toks = match lexer::lex(&text, id) {
+        let toks = match if own(&path).is_some() { Ok(lexer::lex_own(&text, id)) } else { lexer::lex(&text, id) } {
             Ok(t) => t,
             Err(d) => {
                 diags.push(d);
@@ -106,6 +120,7 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
             let there = |p: &PathBuf| p.is_file() || ask.text.is_some_and(|t| t(p).is_some());
             let found = [path.parent(), entry.parent()].into_iter().flatten().map(|d| d.join(&rel)).find(there);
             let found = found.or_else(|| (import.len() == 1).then(|| crate::library::find(&import[0].s, entry)).flatten());
+            let found = found.or_else(|| Some(Path::new(OWN).join(&rel)).filter(|p| own(p).is_some()));
             let Some(p) = found else {
                 if ask.hole.is_none() {
                     diags.push(Diag::error("import", span, format!("there is no file `{}` next to this one", rel.display())).help(format!("check the name, or get a library with it: xoco add {}", import[0].s)));
@@ -191,12 +206,18 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         (out.mutated, out.copied) = (mutated, copied);
     }
     out.diags.sort_by_key(|d| (d.sev == Severity::Error, d.span.file, d.span.lo));
+    // One mistake is said once, also if two rules found it.
+    out.diags.dedup_by(|a, b| a.code == b.code && (a.span.file, a.span.lo) == (b.span.file, b.span.lo) && a.msg == b.msg);
     Ok(out)
 }
 
 /// `int age = 5`, which asks for no choice between `val` and `var`.
 fn typed_first(text: &str, name: usize) -> bool {
     let line = text[..name].trim_end();
+    if let (Some(rest), start) = (line.strip_suffix(','), line.rfind('\n').map_or(0, |i| i + 1)) {
+        // `int a = 1, b = 2`
+        return !rest[start.min(rest.len())..].contains("var ");
+    }
     line.ends_with(['>', '?']) || line.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !line.ends_with("var")
 }
 
@@ -268,22 +289,25 @@ pub fn build(entry: &Path, code: &str, quick: bool) -> Result<PathBuf, String> {
     crate::library::hash_into(code, &mut h);
     let dir = cache_dir();
     let stem = entry.file_stem().unwrap_or_default().to_string_lossy().to_string();
-    let base = dir.join(format!("{stem}-{:016x}", h.finish()));
-    let exe = base.with_extension(std::env::consts::EXE_EXTENSION);
+    let name = format!("{stem}-{:016x}", h.finish());
+    let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if exe.is_file() {
         return Ok(exe);
     }
     let libraries = crate::library::prepare(code)?;
-    let rs = base.with_extension("rs");
+    // Two builds at once, also of the same program, stay out of each other's way.
+    static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let own = format!("{name}.{}-{}", std::process::id(), BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let rs = dir.join(format!("{own}.rs"));
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&rs, code)) {
         return Err(format!("cannot write to {}: {e}", dir.display()));
     }
     tidy(&dir);
     // Build under a temporary name, so an interrupted build is never reused.
-    let part = base.with_extension(format!("{}.part", std::process::id()));
+    let part = dir.join(format!("{own}.part"));
     let rustc = |extra: &[&str]| {
         quiet(&mut Command::new("rustc"))
-            .args(["--edition", "2024", "-C", if quick { "opt-level=0" } else { "opt-level=2" }, "-C", "debuginfo=0", "--crate-name", "program"])
+            .args(["--edition", "2024", "-C", if quick { "opt-level=0" } else { "opt-level=3" }, "-C", "debuginfo=0", "--crate-name", "program"])
             .args(extra)
             .args(&libraries)
             .arg("-o")

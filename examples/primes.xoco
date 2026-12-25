@@ -1,5 +1,5 @@
 // Count primes on several threads at once.
-fun isPrime(n: Int): Bool {
+function isPrime(n: Int): Bool {
     if (n < 2) return false
     var d = 2
     while (d * d <= n) {
@@ -11,7 +11,7 @@ fun isPrime(n: Int): Bool {
 
 val size = 50_000
 
-fun main() {
+function main() {
     val tasks = [spawn { (part * size + 1..(part + 1) * size).count { isPrime(it) } } for part in 0..7]
     val counts = tasks.map { it.wait() }
     println("Primes up to ${8 * size}: ${counts.sum()}")

@@ -155,7 +155,7 @@ pub fn read(all: &str, name: &str, include: &str) -> Read {
                 _ => (": Bool", "bool", format!("return {run};")),
             }
         };
-        writeln!(r.xoco, "native fun {x}({}){rx}", xs.join(", ")).unwrap();
+        writeln!(r.xoco, "native function {x}({}){rx}", xs.join(", ")).unwrap();
         writeln!(r.glue, "{rc} {name}_{x}({}) {{ {check}{body} }}", if cs.is_empty() { "void".into() } else { cs.join(", ") }).unwrap();
         r.funs += 1;
     }
@@ -200,6 +200,6 @@ pub fn adopt(file: &Path, shelf: &Path) -> Result<String, String> {
 #[test]
 fn reads_headers() {
     let r = read("#ifndef A\n#define A\n#define MAX 10\n#define PI 3.14\n/* no int x(int); */\nextern \"C\" {\ntypedef struct S { int a; } S;\nAPI int add_all(int a, unsigned char);\nconst char *name_of(const char *who, size_t n);\nvoid go(void); double f(float x), g;\nS *make(int);\nint print(const char *f, ...);\nstatic inline int two(void) { return 2; }\n}\n", "t", "t.h");
-    assert_eq!(r.xoco, "val MAX = 10\nval PI = 3.14\n\nnative fun addAll(a: Int, value2: Int): Int\nnative fun nameOf(who: String, n: Int): String?\nnative fun go()\nnative fun two(): Int\n");
+    assert_eq!(r.xoco, "val MAX = 10\nval PI = 3.14\n\nnative function addAll(a: Int, value2: Int): Int\nnative function nameOf(who: String, n: Int): String?\nnative function go()\nnative function two(): Int\n");
     assert_eq!(r.left, ["make", "print"]);
 }

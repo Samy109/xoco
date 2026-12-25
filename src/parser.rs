@@ -1,7 +1,7 @@
 //! Tokens -> syntax tree. Recursive descent; stops at the first syntax error.
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::lexer::{StrPart, Tok, Token};
+use crate::lexer::{self, StrPart, Tok, Token};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -36,6 +36,10 @@ pub struct Parser {
     outers: Vec<Option<(Name, Vec<TParam>)>>,
     /// Where the name is that has its type in front.
     name_at: usize,
+    /// The other variables of `var a = 1, b = 2`.
+    more: Vec<Stmt>,
+    /// Fields marked with `late`.
+    late: Vec<String>,
 }
 
 /// Java's own names for the simplest types.
@@ -43,14 +47,14 @@ pub const SIMPLE: &[(&str, &str)] = &[("void", "Unit"), ("boolean", "Bool"), ("i
 
 /// Words that stand in front of a name without being its type.
 const NOT_TYPES: &[&str] = &[
-    "def", "function", "fn", "func", "let", "const", "new", "public", "open", "final", "yield", "async", "override", "abstract", "protected", "infix", "native", "test", "typealias", "not",
+    "def", "fn", "func", "let", "const", "new", "public", "open", "final", "yield", "async", "override", "abstract", "protected", "infix", "native", "test", "typealias", "not",
     "print", "println", "object", "companion", "data", "sealed", "inner", "constructor", "init", "do", "extends", "implements",
 ];
 
 const DECL: &[&str] = &["fun", "class", "enum", "interface", "private", "mut", "own", "static"];
 
 fn parser(toks: Vec<Token>, infix: Rc<HashSet<String>>) -> Parser {
-    Parser { toks, pos: 0, depth: 0, level: 0, tall: 0, infix, kept: None, made: vec![], types: Module::default(), old: HashMap::new(), yields: vec![], nameless: 0, bare: false, outers: vec![], name_at: 0 }
+    Parser { toks, pos: 0, depth: 0, level: 0, tall: 0, infix, kept: None, made: vec![], types: Module::default(), old: HashMap::new(), yields: vec![], nameless: 0, bare: false, outers: vec![], name_at: 0, more: vec![], late: vec![] }
 }
 
 /// Take out the annotations, and remember what they belong to.
@@ -88,7 +92,7 @@ fn notes(toks: Vec<Token>) -> Res<(Vec<Token>, HashMap<usize, (String, Span)>)> 
     Ok((out, old))
 }
 
-/// The names of `infix fun`s, which change how other files are read.
+/// The names of `infix function`s, which change how other files are read.
 pub fn infix_names(toks: &[Token], out: &mut HashSet<String>) {
     let word = |t: &Token, w: &str| matches!(&t.tok, Tok::Ident(s) if s == w);
     for i in 1..toks.len() {
@@ -226,7 +230,7 @@ fn simple(n: &str) -> bool {
     SIMPLE.iter().any(|s| s.0 == n)
 }
 
-/// The words in front of `fun`, `val` or `var`.
+/// The words in front of `function`, `val` or `var`.
 #[derive(Default)]
 struct Mods {
     changes: Mode,
@@ -240,6 +244,7 @@ struct Mods {
     in_type: bool,
     old: Option<String>,
     is_async: bool,
+    late: bool,
     /// `@timed` in front of a function: what it goes through.
     around: Vec<Expr>,
 }
@@ -248,15 +253,43 @@ enum Member {
     Fun(Fun),
     Field(Field),
     Static(Global, bool, bool),
-    Init(Block),
+    /// With what it `throws`.
+    Init(Block, Option<Type>),
     /// A class inside a class, which is kept elsewhere.
     Type,
+}
+
+/// Can `++` change this?
+fn changes(e: &Expr) -> bool {
+    matches!(e.kind, EK::Name(_) | EK::Field { safe: false, .. } | EK::Index(..))
+}
+
+/// Does this block give the field `n` a value, whichever way it goes?
+fn gives(b: &Block, n: &str) -> bool {
+    fn ex(e: &Expr, n: &str) -> bool {
+        match &e.kind {
+            EK::Block(b) => gives(b, n),
+            EK::If { then, els: Some(els), .. } => ex(then, n) && ex(els, n),
+            EK::When { arms, .. } => arms.iter().all(|a| ex(&a.body, n)),
+            EK::Throw(_) => true,
+            _ => false,
+        }
+    }
+    b.stmts.iter().any(|s| match &s.kind {
+        SK::Assign { target, op: None, .. } => match &target.kind {
+            EK::Name(x) => x == n,
+            EK::Field { obj, name, .. } => matches!(obj.kind, EK::This) && name.s == n,
+            _ => false,
+        },
+        SK::Expr(e) => ex(e, n),
+        _ => false,
+    })
 }
 
 fn describe(t: &Tok) -> String {
     match t {
         Tok::Ident(s) => format!("`{s}`"),
-        Tok::Kw(s) | Tok::Sym(s) => format!("`{s}`"),
+        Tok::Kw(s) | Tok::Sym(s) => format!("`{}`", lexer::spelled(s)),
         Tok::Int(_) | Tok::Float(_) => "a number".into(),
         Tok::Str(_) => "a string".into(),
         Tok::Char(_) => "a character".into(),
@@ -277,7 +310,7 @@ pub fn beside(iface: &str) -> String {
 fn generator(b: &mut Block, ret: Option<&Type>, at: Span) -> Res<()> {
     let of = match ret.map(|t| &t.kind) {
         Some(TypeKind::Named(n, a)) if n == "Channel" && a.len() == 1 => a[0].clone(),
-        _ => return Err(Diag::error("syntax", at, "a function with `yield` gives its values one by one through a `Channel`").help("write `fun numbers(): Channel<Int> { ... }`, and `for (n in numbers()) { ... }`")),
+        _ => return Err(Diag::error("syntax", at, "a function with `yield` gives its values one by one through a `Channel`").help("write `function numbers(): Channel<Int> { ... }`, and `for (n in numbers()) { ... }`")),
     };
     let span = at;
     let ex = |kind| Expr { kind, span };
@@ -376,10 +409,10 @@ impl Parser {
             (_, Some("extends")) => return Some("write `class Dog : Animal()`, with what an `Animal` needs between the parentheses".into()),
             (_, Some("xor")) => return Some("write `!=` between two Bools, or `^` between two numbers".into()),
             (_, Some("to")) => return Some("a map is written `[\"a\": 1, \"b\": 2]`".into()),
-            (_, Some("def" | "function" | "fn" | "func")) => return Some("functions start with `fun`: `fun add(a: Int, b: Int): Int`".into()),
+            (_, Some("def" | "fn" | "func")) => return Some("functions start with `function`: `function add(a: Int, b: Int): Int`".into()),
             (_, Some("implements")) => return Some("write `class Dog : Speaker`".into()),
             (_, Some("elif" | "elseif" | "elsif")) => return Some("write `else if`".into()),
-            (Some("def" | "function" | "fn" | "func"), _) => return Some("functions start with `fun`: `fun add(a: Int, b: Int): Int`".into()),
+            (Some("def" | "fn" | "func"), _) => return Some("functions start with `function`: `function add(a: Int, b: Int): Int`".into()),
             (Some("let" | "const" | "final"), Some(n)) => return Some(format!("write `val {n} = ...`, or `var {n} = ...` if it changes later")),
             (Some("new"), Some(n)) => return Some(format!("there is no `new`: write `{n}(...)`")),
             (Some("public" | "open"), _) | (_, Some("public" | "open")) => return Some("leave that word out: everything is open and public unless it says `private`".into()),
@@ -412,12 +445,12 @@ impl Parser {
         (self.is(":") && self.at(1).nl).then(|| "blocks go between `{` and `}`".into())
     }
     fn expect(&mut self, s: &str) -> Res<Span> {
-        if self.is(s) { Ok(self.bump().span) } else { self.fail(&format!("`{s}`")) }
+        if self.is(s) { Ok(self.bump().span) } else { self.fail(&format!("`{}`", lexer::spelled(s))) }
     }
     fn name(&mut self, what: &str) -> Res<Name> {
         match self.tok().clone() {
             Tok::Ident(s) => Ok(Name { s, span: self.bump().span }),
-            Tok::Kw(k) => Err(Diag::error("syntax", self.span(), format!("expected {what}, but `{k}` is a reserved word"))),
+            Tok::Kw(k) => Err(Diag::error("syntax", self.span(), format!("expected {what}, but `{}` is a reserved word", lexer::spelled(k)))),
             _ => self.fail(what),
         }
     }
@@ -529,6 +562,10 @@ impl Parser {
     fn front_value(&self, n: usize) -> bool {
         self.front_at(n).is_some_and(|k| ["=", ";", "}"].iter().any(|s| self.is_at(k + 1, s)) || self.at(k + 1).nl || self.at(k + 1).tok == Tok::Eof)
     }
+    /// `int width, height`
+    fn front_list(&self, n: usize) -> bool {
+        self.front_at(n).is_some_and(|k| self.is_at(k + 1, ","))
+    }
     /// `int twice(int n) {`, and not `a plus (b)`.
     fn front_fun(&self) -> bool {
         let Some(mut k) = self.front_at(0).map(|k| k + 1).filter(|k| self.is_at(*k, "(")) else { return false };
@@ -582,7 +619,7 @@ impl Parser {
             } else if self.is_type() {
                 self.type_decl()?;
             } else if self.word("native") && self.is_at(1, "val") {
-                return Err(Diag::error("native", self.span(), "a value cannot be `native`").help("make it a function: `native fun name(): String`"));
+                return Err(Diag::error("native", self.span(), "a value cannot be `native`").help("make it a function: `native function name(): String`"));
             } else if self.word("test") && matches!(self.at(1).tok, Tok::Str(_)) && self.is_at(2, "{") {
                 self.bump();
                 let span = self.span();
@@ -609,13 +646,15 @@ impl Parser {
                 m.funs.push(f);
             } else {
                 if matches!(self.tok(), Tok::Ident(n) if n == "main") && self.is_at(1, "(") && self.is_at(2, ")") && self.is_at(3, "{") {
-                    return Err(Diag::error("syntax", self.span(), "a function starts with `fun`").help("write `fun main() {`"));
+                    return Err(Diag::error("syntax", self.span(), "a function starts with `function`").help("write `function main() {`"));
                 }
                 let s = self.stmt()?;
-                only_vals &= matches!(s.kind, SK::Let { mutable: false, pat: Pat::Name(_), .. });
-                script.push(s);
-                uses.push(HashSet::new());
-                words(&self.toks[from..self.pos], uses.last_mut().unwrap());
+                for s in std::iter::once(s).chain(std::mem::take(&mut self.more)) {
+                    only_vals &= matches!(s.kind, SK::Let { mutable: false, pat: Pat::Name(_), .. });
+                    script.push(s);
+                    uses.push(HashSet::new());
+                    words(&self.toks[from..self.pos], uses.last_mut().unwrap());
+                }
                 self.end_of_stmt()?;
                 continue;
             }
@@ -628,6 +667,9 @@ impl Parser {
         let has_main = m.funs.iter().any(|f| f.name.s == "main" && f.recv.is_none());
         if only_vals {
             for s in script {
+                if matches!(s.kind, SK::Let { init: Expr { kind: EK::Later, .. }, .. }) {
+                    return Err(Diag::error("syntax", s.span, "a constant needs its value right away").help("add `= ...`"));
+                }
                 if let SK::Let { pat: Pat::Name(name), ty, init, .. } = s.kind {
                     m.globals.push(Global { name, ty, init });
                 }
@@ -635,7 +677,7 @@ impl Parser {
         } else if has_main {
             let bad = script.iter().find(|s| !matches!(s.kind, SK::Let { mutable: false, .. })).unwrap();
             return Err(Diag::error("syntax", bad.span, "this statement is outside of any function")
-                .help("a file that has a `fun main()` can only have declarations and `val` constants at the top level"));
+                .help("a file that has a `function main()` can only have declarations and `val` constants at the top level"));
         } else {
             let span = start.to(self.prev());
             // `val MAX = 10` can be used in functions, so it becomes a constant.
@@ -767,7 +809,7 @@ impl Parser {
             if c.native {
                 let own = c.ctor.iter().chain(&c.props).map(|f| f.name.span).next();
                 if let Some(at) = own.or(c.parent.as_ref().map(|p| p.0.span)).or(c.tparams.first().map(|t| t.name.span)) {
-                    return Err(Diag::error("native", at, "what is inside a `native class` is known only to the library").help("write what it needs as `native constructor(name: String)`, and what it tells as `native fun name(): String`"));
+                    return Err(Diag::error("native", at, "what is inside a `native class` is known only to the library").help("write what it needs as `native constructor(name: String)`, and what it tells as `native function name(): String`"));
                 }
             } else if let Some(f) = c.methods.iter().find(|f| f.native) {
                 return Err(Diag::error("native", f.name.span, "only a `native class` can have native functions").help("move it out of the class, and hand it what it needs"));
@@ -868,7 +910,8 @@ impl Parser {
                 Tok::Kw("fun" | "val" | "var") => return true,
                 Tok::Kw("private" | "static" | "mut" | "own") => n += 1,
                 Tok::Ident(s) if ["override", "abstract", "protected", "final", "infix", "native", "async", "public"].contains(&s.as_str()) => n += 1,
-                _ => return self.front_at(n).is_some_and(|k| self.is_at(k + 1, "(")) || self.front_value(n),
+                Tok::Ident(s) if s == "late" && (self.is_at(n + 1, "val") || self.is_at(n + 1, "var") || self.front_value(n + 1)) => n += 1,
+                _ => return self.front_at(n).is_some_and(|k| self.is_at(k + 1, "(")) || self.front_value(n) || self.front_list(n),
             }
         }
     }
@@ -900,7 +943,8 @@ impl Parser {
                 Tok::Ident(s) if s == "override" && in_type => m.is_override = true,
                 Tok::Ident(s) if s == "abstract" && in_type => m.is_abstract = true,
                 Tok::Ident(s) if s == "protected" && in_type => m.protected = true,
-                Tok::Ident(s) if s == "final" && in_type && self.is_member() => m.is_final = true,
+                Tok::Ident(s) if s == "final" && in_type && (self.is_member() || self.front_at(1).is_some()) => m.is_final = true,
+                Tok::Ident(s) if s == "late" && in_type && self.is_member() && (self.is_at(1, "val") || self.is_at(1, "var") || self.front_value(1)) => m.late = true,
                 Tok::Ident(s) if (s == "infix" || s == "public") && self.is_member() => {}
                 Tok::Ident(s) if s == "native" && (self.is_member() || matches!(&self.at(1).tok, Tok::Ident(c) if c == "constructor")) => m.native = true,
                 _ => break,
@@ -940,7 +984,7 @@ impl Parser {
             return no(name.span, "cannot change its object", "keep the changing part in a `Shared`");
         }
         let block = match body {
-            FnBody::Expr(e) if ret.is_none() => return no(e.span, "has to say what it gives", "write `fun name(): Int = ...`, for example"),
+            FnBody::Expr(e) if ret.is_none() => return no(e.span, "has to say what it gives", "write `function name(): Int = ...`, for example"),
             FnBody::Expr(e) => Block { span: e.span, stmts: vec![Stmt { span: e.span, kind: SK::Expr(e) }] },
             FnBody::Block(b) => b,
             FnBody::None => return no(name.span, "needs a body", "add `{ ... }`"),
@@ -957,9 +1001,10 @@ impl Parser {
     }
     fn member_in(&mut self) -> Res<Member> {
         let bare = std::mem::take(&mut self.bare);
-        if self.word("init") && self.is_at(1, "{") {
+        if self.word("init") && (self.is_at(1, "{") || self.is_at(1, "throws")) {
             self.bump();
-            return Ok(Member::Init(self.block()?));
+            let throws = self.throws(false)?;
+            return Ok(Member::Init(self.block()?, throws));
         }
         if self.is_type() {
             self.type_decl()?;
@@ -971,7 +1016,7 @@ impl Parser {
             return Ok(Member::Fun(self.constructor(m.private, m.native)?));
         }
         // `int age = 5` can change, as in Java, unless it is `final`.
-        let front = !self.is("val") && !self.is("var") && self.front_value(0);
+        let front = !self.is("val") && !self.is("var") && (self.front_value(0) || self.front_list(0));
         if !self.is("val") && !self.is("var") && !front {
             let odd = match self.tok() {
                 Tok::Ident(n) if self.is_at(1, ":") || self.is_at(1, "=") => {
@@ -995,7 +1040,7 @@ impl Parser {
             self.bump();
             (0..2).for_each(|_| drop(self.bump()));
             if m.is_static {
-                return Err(Diag::error("syntax", name.span, format!("`{}` is worked out every time, so it cannot be `static`", name.s)).help("write a `static fun`"));
+                return Err(Diag::error("syntax", name.span, format!("`{}` is worked out every time, so it cannot be `static`", name.s)).help("write a `static function`"));
             }
             getter.body = if self.eat("=") { FnBody::Expr(self.expr()?) } else { FnBody::Block(self.block()?) };
             if mutable {
@@ -1019,6 +1064,15 @@ impl Parser {
             return Ok(Member::Fun(getter));
         }
         let init = if self.eat("=") { Some(self.expr()?) } else { None };
+        if m.late {
+            if !mutable {
+                return Err(Diag::error("syntax", lo.to(name.span), "a `val` cannot be `late`, because it never changes").help(format!("write `late var {}`, or leave out `late` and give it its value in `init`", name.s)));
+            }
+            if m.is_static || init.is_some() || ty.is_none() {
+                return Err(Diag::error("syntax", lo.to(name.span), "`late` is for a field that gets its value later").help(format!("write `late var {}: String`, for example", name.s)));
+            }
+            self.late.push(name.s.clone());
+        }
         if m.is_static {
             if mutable {
                 return Err(Diag::error("static-var", lo.to(name.span), "a static value cannot change: every part of the program shares it")
@@ -1129,6 +1183,7 @@ impl Parser {
             return Ok(Fun { params, is_static: true, private, native, throws, ..Fun::new(Name { s: "$new".into(), span }, FnBody::None) });
         }
         params.iter_mut().for_each(|p| p.mode = Mode::Own);
+        let throws = self.throws(false)?;
         if !self.is(":") || !self.is_at(1, "this") {
             return Err(Diag::error("syntax", span, "another constructor has to use the main one").help("write `constructor(name: String) : this(name, 0)`"));
         }
@@ -1137,7 +1192,10 @@ impl Parser {
         self.expect("(")?;
         let args = self.args()?;
         let ex = |kind| Expr { kind, span };
-        let body = ex(EK::Call { callee: Box::new(ex(EK::Name("$new".into()))), targs: vec![], args });
+        let mut body = ex(EK::Call { callee: Box::new(ex(EK::Name("$new".into()))), targs: vec![], args });
+        if throws.is_some() {
+            body = ex(EK::Try(Box::new(body)));
+        }
         if self.is("{") && !self.nl() {
             // What it does afterwards is a hidden function of the new object.
             let from = self.pos;
@@ -1156,9 +1214,9 @@ impl Parser {
                 Stmt { span, kind: SK::Expr(call) },
                 Stmt { span, kind: SK::Expr(ex(EK::Return(Some(Box::new(made()))))) },
             ];
-            return Ok(Fun { params, is_static: true, private, ..Fun::new(Name { s: "$new".into(), span }, FnBody::Block(Block { stmts, span })) });
+            return Ok(Fun { params, is_static: true, private, throws, ..Fun::new(Name { s: "$new".into(), span }, FnBody::Block(Block { stmts, span })) });
         }
-        Ok(Fun { params, is_static: true, private, ..Fun::new(Name { s: "$new".into(), span }, FnBody::Expr(body)) })
+        Ok(Fun { params, is_static: true, private, throws, ..Fun::new(Name { s: "$new".into(), span }, FnBody::Expr(body)) })
     }
 
     /// `val String.half: Int get() = size / 2`
@@ -1251,12 +1309,12 @@ impl Parser {
             p.bare = true;
             match p.member()? {
                 Member::Fun(f) if f.is_static || !f.tparams.is_empty() || f.throws.is_some() || f.self_mode != Mode::Read || f.params.iter().any(|p| p.mode != Mode::Read || p.many || p.default.is_some()) => {
-                    named(f.name.span, "can only have plain functions, without `throws`, `mut`, `own` or type parameters")?;
+                    named(f.name.span, "can only have plain functions, without `throws`, `mutate`, `own` or type parameters")?;
                 }
                 Member::Fun(f) => {
                     let block = match f.body.clone() {
                         FnBody::Expr(e) if f.ret.is_none() => {
-                            return Err(Diag::error("syntax", e.span, format!("`{}` has to say here what it gives", f.name.s)).help(format!("write `fun {}(...): Int = ...`, for example", f.name.s)));
+                            return Err(Diag::error("syntax", e.span, format!("`{}` has to say here what it gives", f.name.s)).help(format!("write `function {}(...): Int = ...`, for example", f.name.s)));
                         }
                         FnBody::Expr(e) => Block { span: e.span, stmts: vec![Stmt { span: e.span, kind: SK::Expr(e) }] },
                         FnBody::Block(b) => b,
@@ -1284,7 +1342,7 @@ impl Parser {
                 Member::Field(Field { name, ty, init: Some(init), .. }) => stmts.push(Stmt { span: name.span, kind: SK::Let { mutable: false, pat: Pat::Name(name), ty, init } }),
                 Member::Field(f) => return Err(Diag::error("syntax", f.name.span, format!("`{}` needs a value", f.name.s)).help("add `= ...`")),
                 Member::Static(g, ..) => return named(g.name.span, "cannot have `static` values"),
-                Member::Init(b) => stmts.extend(b.stmts),
+                Member::Init(b, _) => stmts.extend(b.stmts),
                 Member::Type => {}
             }
             Ok(())
@@ -1294,7 +1352,7 @@ impl Parser {
             return Err(Diag::error("syntax", f.name.span, "an object without a class can only have plain functions and values").help("give the class a name: `class Name : Shape { ... }`"));
         }
         stmts.push(Stmt { span, kind: SK::Expr(ex(EK::Call { callee: Box::new(ex(EK::Name(name.s.clone()))), targs: vec![], args })) });
-        self.types.classes.push(Class { name, data: false, tparams: vec![], ctor, props: vec![], parent, is_abstract: false, is_final: true, sealed: false, private_ctor: false, object: false, native: false, ifaces, helpers: vec![], methods, statics: vec![] });
+        self.types.classes.push(Class { name, data: false, tparams: vec![], ctor, props: vec![], parent, is_abstract: false, is_final: true, sealed: false, private_ctor: false, object: false, native: false, ifaces, helpers: vec![], methods, late: vec![], statics: vec![] });
         Ok(ex(EK::Block(Block { stmts, span })))
     }
 
@@ -1304,19 +1362,19 @@ impl Parser {
     }
 
     fn fun_rest(&mut self, mut m: Mods) -> Res<Fun> {
-        // `fun size(): Int` or `int size()`
+        // `function size(): Int` or `int size()`
         let front = self.front_at(0).is_some_and(|k| self.is_at(k + 1, "("));
         if !front {
             self.expect("fun")?;
         }
         let tparams = self.tparams()?;
         let before = if front { Some(self.front_ty()?) } else { None };
-        // `fun Type.name(` is an extension; `fun name(` is not.
+        // `function Type.name(` is an extension; `function name(` is not.
         let mut recv = None;
         if !m.in_type && !front {
             recv = self.attempt(|p| {
                 let t = p.ty()?;
-                // `fun String?.orEmpty()`
+                // `function String?.orEmpty()`
                 if p.eat("?.") {
                     let span = t.span;
                     return Ok(Type { kind: TypeKind::Nullable(Box::new(t)), span });
@@ -1335,7 +1393,7 @@ impl Parser {
             return Err(Diag::error("syntax", self.span(), "expected a type or `{` here").help("the lines of a function go between `{` and `}`"));
         }
         if front && self.is(":") {
-            return Err(Diag::error("syntax", self.span(), format!("`{}` already says what it gives, in front of its name", name.s)).help(format!("write `int {0}()` or `fun {0}(): Int`, not both", name.s)));
+            return Err(Diag::error("syntax", self.span(), format!("`{}` already says what it gives, in front of its name", name.s)).help(format!("write `int {0}()` or `function {0}(): Int`, not both", name.s)));
         }
         let ret = match before {
             Some(Type { kind: TypeKind::Named(n, _), .. }) if n == "Unit" => None,
@@ -1566,25 +1624,44 @@ impl Parser {
         }
         let (mut props, mut methods, mut statics) = (vec![], vec![], vec![]);
         let mut setup: Option<Block> = None;
+        let mut fails: Option<Type> = None;
+        let mut late = vec![];
+        let outer = std::mem::take(&mut self.late);
         self.outers.push(Some((name.clone(), tparams.clone())));
         if !self.nl() && self.is("{") {
             self.members(|p| {
                 match p.member()? {
                     Member::Fun(f) => methods.push(f),
                     Member::Static(g, private, protected) => statics.push((g, private, protected)),
-                    Member::Init(b) => match &mut setup {
-                        Some(s) => s.stmts.extend(b.stmts),
-                        None => setup = Some(b),
-                    },
+                    Member::Init(b, throws) => {
+                        if let (Some(a), Some(b)) = (&fails, &throws) {
+                            if !matches!((&a.kind, &b.kind), (TypeKind::Named(x, _), TypeKind::Named(y, _)) if x == y) {
+                                return Err(Diag::error("syntax", b.span, "all `init` blocks of a class have to fail with the same thing").help("put both after `throws` in one `init`: `init throws A, B { ... }`"));
+                            }
+                        }
+                        fails = fails.take().or(throws);
+                        match &mut setup {
+                            Some(s) => s.stmts.extend(b.stmts),
+                            None => setup = Some(b),
+                        }
+                    }
                     Member::Field(f) if f.init.is_none() && p.word("by") => {
                         return Err(Diag::error("syntax", p.span(), "did not expect `by` here")
                             .help(format!("give the value directly, or work it out once: `val {}: Int by lazy {{ ... }}`", f.name.s)));
                     }
-                    Member::Field(f) if f.init.is_none() => {
-                        return Err(Diag::error("syntax", f.name.span, format!("`{}` needs a starting value", f.name.s))
-                            .help("add `= ...`, or move it into the constructor: `class Name(...)`"));
+                    Member::Field(f) => {
+                        props.push(f);
+                        // `int width, height`
+                        while p.is(",") && matches!(p.at(1).tok, Tok::Ident(_)) {
+                            p.bump();
+                            let first = props.last().unwrap().clone();
+                            let name = p.name("a field name")?;
+                            let ty = if p.eat(":") { Some(p.ty()?) } else { None };
+                            let init = if p.eat("=") { Some(p.expr()?) } else { None };
+                            let ty = ty.or_else(|| init.as_ref().filter(|_| first.ty.is_none()).and_then(plain_type)).or(first.ty.clone());
+                            props.push(Field { name, ty, init, ..first });
+                        }
                     }
-                    Member::Field(f) => props.push(f),
                     Member::Type => {}
                 }
                 methods.append(&mut p.made);
@@ -1592,9 +1669,60 @@ impl Parser {
             })?;
         }
         self.outers.pop();
+        let said = std::mem::replace(&mut self.late, outer);
+        for f in props.iter_mut().filter(|f| f.init.is_none()) {
+            let given = setup.as_ref().is_some_and(|b| gives(b, &f.name.s));
+            if said.contains(&f.name.s) {
+                late.push(f.name.s.clone());
+                continue;
+            }
+            let Some(ty) = &f.ty else {
+                return Err(Diag::error("syntax", f.name.span, format!("`{}` needs a type or a starting value", f.name.s)).help("add `= ...`"));
+            };
+            if given {
+                late.push(f.name.s.clone());
+            } else if !f.mutable {
+                return Err(Diag::error("syntax", f.name.span, format!("`{}` needs a value", f.name.s))
+                    .help("add `= ...`, give it one in an `init { ... }` block, or move it into the constructor: `class Name(...)`"));
+            }
+            // Numbers start at zero, as in Java.
+            let ex = |kind| Expr { kind, span: f.name.span };
+            f.init = match &ty.kind {
+                TypeKind::Named(n, _) if n == "Int" => Some(ex(EK::Int(0))),
+                TypeKind::Named(n, _) if n == "Float" => Some(ex(EK::Float(0.0))),
+                TypeKind::Named(n, _) if n == "Bool" => Some(ex(EK::Bool(false))),
+                TypeKind::Nullable(_) => Some(ex(EK::Null)),
+                _ if given => None,
+                _ => {
+                    return Err(Diag::error("syntax", f.name.span, format!("`{}` needs a starting value", f.name.s))
+                        .help(format!("add `= ...`, move it into the constructor, or write `late` in front if it gets its value later: `late var {}`", f.name.s)));
+                }
+            };
+        }
+        if let (Some(b), Some(t)) = (&setup, &fails) {
+            // Making an object can fail, so that is a function that does both steps.
+            let span = b.span;
+            if around.is_some() {
+                return Err(Diag::error("syntax", span, "the `init` of an `inner` class cannot fail").help("check it in a function that makes the object"));
+            }
+            let ex = |kind| Expr { kind, span };
+            let nm = |s: &str| Name { s: s.into(), span };
+            let args = ctor.iter().map(|f| Arg { name: None, mode: Mode::Own, span, expr: ex(EK::Name(f.name.s.clone())) }).collect();
+            let made = || ex(EK::Name("$object".into()));
+            let main = ex(EK::Call { callee: Box::new(ex(EK::Name("$main".into()))), targs: vec![], args });
+            let begin = ex(EK::Field { obj: Box::new(made()), name: nm("$begin"), safe: false });
+            let begin = ex(EK::Try(Box::new(ex(EK::Call { callee: Box::new(begin), targs: vec![], args: vec![] }))));
+            let stmts = vec![
+                Stmt { span, kind: SK::Let { mutable: true, pat: Pat::Name(nm("$object")), ty: None, init: main } },
+                Stmt { span, kind: SK::Expr(begin) },
+                Stmt { span, kind: SK::Expr(ex(EK::Return(Some(Box::new(made()))))) },
+            ];
+            let params = ctor.iter().map(|f| Param { name: f.name.clone(), mode: Mode::Own, ty: f.ty.clone().unwrap(), default: f.init.clone(), many: f.many }).collect();
+            methods.push(Fun { params, is_static: true, private: private_ctor, throws: Some(t.clone()), ..Fun::new(Name { s: "$new".into(), span: name.span }, FnBody::Block(Block { stmts, span })) });
+        }
         if let Some(b) = setup {
-            let name = Name { s: "$init".into(), span: b.span };
-            methods.push(Fun { self_mode: Mode::Mut, private: true, ..Fun::new(name, FnBody::Block(b)) });
+            let name = Name { s: if fails.is_some() { "$begin" } else { "$init" }.into(), span: b.span };
+            methods.push(Fun { self_mode: Mode::Mut, private: true, throws: fails, ..Fun::new(name, FnBody::Block(b)) });
         }
         let tps: Vec<Type> = tparams.iter().map(|t| Type { kind: TypeKind::Named(t.name.s.clone(), vec![]), span: t.name.span }).collect();
         for f in methods.iter_mut().filter(|f| f.name.s == "$new") {
@@ -1603,7 +1731,7 @@ impl Parser {
                 f.params.insert(0, Param { name: name.clone(), ty: ty.clone(), ..self.plain_param(name.span) });
             }
         }
-        Ok(Class { name, data, tparams, ctor, props, parent, is_abstract: false, is_final: false, sealed: false, private_ctor, object: false, native: false, ifaces, helpers, methods, statics })
+        Ok(Class { name, data, tparams, ctor, props, parent, is_abstract: false, is_final: false, sealed: false, private_ctor, object: false, native: false, ifaces, helpers, methods, late, statics })
     }
 
     fn plain_param(&self, span: Span) -> Param {
@@ -1721,14 +1849,14 @@ impl Parser {
                 }
                 Member::Static(g, private, protected) => statics.push((g, private, protected)),
                 Member::Type => {}
-                Member::Init(b) => return Err(Diag::error("syntax", b.span, "an interface has nothing to set up").help("only classes have `init`")),
+                Member::Init(b, _) => return Err(Diag::error("syntax", b.span, "an interface has nothing to set up").help("only classes have `init`")),
             }
             Ok(())
         })?;
         if !shared.is_empty() || !statics.is_empty() {
             // They live in a hidden class next to it.
             let name = Name { s: beside(&name.s), span: name.span };
-            self.types.classes.push(Class { name, data: false, tparams: vec![], ctor: vec![], props: vec![], parent: None, is_abstract: false, is_final: true, sealed: false, private_ctor: true, object: false, native: false, ifaces: vec![], helpers: vec![], methods: shared, statics });
+            self.types.classes.push(Class { name, data: false, tparams: vec![], ctor: vec![], props: vec![], parent: None, is_abstract: false, is_final: true, sealed: false, private_ctor: true, object: false, native: false, ifaces: vec![], helpers: vec![], methods: shared, late: vec![], statics });
         }
         Ok(Interface { name, sealed: false, tparams, parents, methods })
     }
@@ -1792,6 +1920,7 @@ impl Parser {
                 return Err(Diag::error("syntax", lo, "this `{` is never closed"));
             }
             stmts.push(self.stmt()?);
+            stmts.append(&mut self.more);
             self.end_of_stmt()?;
         }
         let hi = self.bump().span;
@@ -1823,17 +1952,17 @@ impl Parser {
         let fixed = self.word("final") && self.front_at(1).is_some();
         if let Some(k) = self.front_at(fixed as usize) {
             let known = fixed || matches!(self.tok(), Tok::Ident(s) if simple(s));
-            if self.is_at(k + 1, "=") || (known || self.is_at(k + 1, ";")) && self.front_value(fixed as usize) {
+            let known = known || matches!(self.tok(), Tok::Ident(s) if upper(s));
+            let listed = known && self.depth == 0 && self.is_at(k + 1, ",");
+            if self.is_at(k + 1, "=") || listed || (known || self.is_at(k + 1, ";")) && self.front_value(fixed as usize) {
                 if fixed {
                     self.bump();
                 }
                 let ty = Some(self.front_ty()?);
                 let pat = Pat::Name(self.name("a name")?);
-                if !self.eat("=") {
-                    return Err(Diag::error("syntax", lo.to(self.prev()), "a variable needs a starting value")
-                        .help("add `= ...`; use a nullable type and `= null` if there is no value yet"));
-                }
-                let kind = SK::Let { mutable: !fixed, pat, ty, init: self.expr()? };
+                let init = if self.eat("=") { self.expr()? } else { Expr { kind: EK::Later, span: self.prev() } };
+                self.others(!fixed, &ty)?;
+                let kind = SK::Let { mutable: !fixed, pat, ty, init };
                 return Ok(Stmt { kind, span: lo.to(self.prev()) });
             }
         }
@@ -1847,11 +1976,18 @@ impl Parser {
                     if self.word("by") {
                         return Err(Diag::error("syntax", self.span(), "did not expect `by` here").help("give the value directly: `val x = ...`"));
                     }
-                    return Err(Diag::error("syntax", lo.to(self.prev()), "a variable needs a starting value")
-                        .help("add `= ...`; use a nullable type and `= null` if there is no value yet"));
+                    if !matches!((&pat, &ty), (Pat::Name(_), Some(_))) {
+                        return Err(Diag::error("syntax", lo.to(self.prev()), "a variable needs a starting value")
+                            .help("add `= ...`, or say its type if it gets its value later: `val x: Int`"));
+                    }
+                    let init = Expr { kind: EK::Later, span: self.prev() };
+                    self.others(mutable, &ty)?;
+                    return Ok(Stmt { kind: SK::Let { mutable, pat, ty, init }, span: lo.to(self.prev()) });
                 }
                 self.bump();
-                SK::Let { mutable, pat, ty, init: self.expr()? }
+                let init = self.expr()?;
+                self.others(mutable, &None)?;
+                SK::Let { mutable, pat, ty, init }
             }
             Tok::Kw("while") => {
                 self.bump();
@@ -1907,19 +2043,23 @@ impl Parser {
             Tok::Sym("{") => SK::Expr(Expr { kind: EK::Block(self.block()?), span: lo.to(self.prev()) }),
             _ => {
                 let e = self.expr()?;
+                if self.shift_set() {
+                    let op = if self.is_at(1, ">=") { BinOp::Shr } else { BinOp::Ushr };
+                    (0..if op == BinOp::Shr { 2 } else { 3 }).for_each(|_| drop(self.bump()));
+                    let kind = SK::Assign { target: e, op: Some(op), value: self.expr()? };
+                    return Ok(Stmt { kind, span: lo.to(self.prev()) });
+                }
                 let op = match self.tok() {
-                    Tok::Sym(s @ ("++" | "--")) => {
-                        let op = if *s == "++" { BinOp::Add } else { BinOp::Sub };
-                        let one = Expr { kind: EK::Int(1), span: self.bump().span };
-                        let kind = SK::Assign { target: e, op: Some(op), value: one };
-                        return Ok(Stmt { kind, span: lo.to(self.prev()) });
-                    }
                     Tok::Sym("=") => Some(None),
                     Tok::Sym("+=") => Some(Some(BinOp::Add)),
                     Tok::Sym("-=") => Some(Some(BinOp::Sub)),
                     Tok::Sym("*=") => Some(Some(BinOp::Mul)),
                     Tok::Sym("/=") => Some(Some(BinOp::Div)),
                     Tok::Sym("%=") => Some(Some(BinOp::Rem)),
+                    Tok::Sym("&=") => Some(Some(BinOp::BitAnd)),
+                    Tok::Sym("|=") => Some(Some(BinOp::BitOr)),
+                    Tok::Sym("^=") => Some(Some(BinOp::BitXor)),
+                    Tok::Sym("<<=") => Some(Some(BinOp::Shl)),
                     _ => None,
                 };
                 match op {
@@ -1932,6 +2072,53 @@ impl Parser {
             }
         };
         Ok(Stmt { kind, span: lo.to(self.prev()) })
+    }
+
+    /// `>>=` or `>>>=`, which could also end a type, so they come in parts.
+    fn shift_set(&self) -> bool {
+        let next = |n: usize| self.at(n).span.lo == self.at(n - 1).span.hi;
+        self.is(">") && (self.is_at(1, ">=") && next(1) || self.is_at(1, ">") && self.is_at(2, ">=") && next(1) && next(2))
+    }
+
+    /// The rest of `var a = 1, b = 2`.
+    fn others(&mut self, mutable: bool, ty: &Option<Type>) -> Res<()> {
+        while self.is(",") && matches!(self.at(1).tok, Tok::Ident(_)) && (["=", ":"].iter().any(|s| self.is_at(2, s)) || ty.is_some() && ([",", ";", "}"].iter().any(|s| self.is_at(2, s)) || self.at(2).nl)) {
+            self.bump();
+            let lo = self.span();
+            let pat = Pat::Name(self.name("a name")?);
+            let own = if self.eat(":") { Some(self.ty()?) } else { ty.clone() };
+            let init = if self.eat("=") {
+                self.expr()?
+            } else if own.is_some() {
+                Expr { kind: EK::Later, span: self.prev() }
+            } else {
+                return self.fail("`=`");
+            };
+            let span = lo.to(self.prev());
+            self.more.push(Stmt { kind: SK::Let { mutable, pat, ty: own, init }, span });
+        }
+        Ok(())
+    }
+
+    /// `i++` and `--i` as part of a longer line: change it, and give the old or the new value.
+    fn step(&self, target: Expr, op: BinOp, before: bool, span: Span) -> Expr {
+        let ex = |kind| Expr { kind, span };
+        let nm = |s: &str| Name { s: s.into(), span };
+        let hold = |n: &str, init: Expr| Stmt { span, kind: SK::Let { mutable: false, pat: Pat::Name(nm(n)), ty: None, init } };
+        let does = Stmt { span, kind: SK::Assign { target: target.clone(), op: Some(op), value: ex(EK::Int(1)) } };
+        let (mut stmts, mut target) = (vec![], target);
+        if let EK::Index(_, i) = &mut target.kind {
+            if !matches!(i.kind, EK::Int(_) | EK::Name(_)) {
+                let at = std::mem::replace(&mut **i, ex(EK::Name("$at".into())));
+                stmts.push(hold("$at", at));
+            }
+        }
+        if !before {
+            stmts.push(hold("$old", target.clone()));
+        }
+        stmts.push(Stmt { span, kind: SK::Assign { target: target.clone(), op: Some(op), value: ex(EK::Int(1)) } });
+        stmts.push(Stmt { span, kind: SK::Expr(if before { target } else { ex(EK::Name("$old".into())) }) });
+        ex(EK::Step(Box::new(does), Box::new(ex(EK::Block(Block { stmts, span })))))
     }
 
     /// `do { } while (c)` is a `while` whose first round does not ask.
@@ -1958,6 +2145,7 @@ impl Parser {
         let mut stmts = vec![];
         if !self.is(";") {
             stmts.push(self.stmt()?);
+            stmts.append(&mut self.more);
         }
         self.expect(";")?;
         let cond = if self.is(";") { Expr { kind: EK::Bool(true), span: self.span() } } else { self.expr()? };
@@ -1987,7 +2175,10 @@ impl Parser {
             loop {
                 let s = self.stmt()?;
                 match &s.kind {
-                    SK::Let { pat: Pat::Name(n), .. } => held.push((n.clone(), s)),
+                    SK::Let { pat: Pat::Name(n), .. } => {
+                        held.push((n.clone(), s));
+                        held.extend(std::mem::take(&mut self.more).into_iter().filter_map(|s| if let SK::Let { pat: Pat::Name(n), .. } = &s.kind { Some((n.clone(), s)) } else { None }));
+                    }
                     _ => return Err(Diag::error("syntax", s.span, "`try (...)` makes the thing that is closed at the end").help("write `try (val file = ...) { ... }`")),
                 }
                 if !self.eat(";") && !self.eat(",") {
@@ -2016,14 +2207,25 @@ impl Parser {
                 return Err(Diag::error("syntax", at, "the `catch` before this one already takes every error").help("say what each one takes: `catch (e: NotFound) { ... }`"));
             }
             self.expect("(")?;
+            // `catch (NotFound | Broken e)`, or `catch (e: NotFound | Broken)`
+            let mut also = vec![];
+            while matches!(self.tok(), Tok::Ident(_)) && self.is_at(1, "|") {
+                also.push(self.ty()?);
+                self.bump();
+            }
             let front = if self.front_at(0).is_some() { Some(self.front_ty()?) } else { None };
             let var = self.name("a name for the error")?;
             let ty = if front.is_some() { front } else if self.eat(":") { Some(self.ty()?) } else { None };
+            while self.eat("|") {
+                also.push(self.ty()?);
+            }
             self.expect(")")?;
             if ty.is_none() && !catches.is_empty() {
                 return Err(Diag::error("syntax", var.span, format!("`{}` needs a type, because there are several `catch` blocks", var.s)).help(format!("write `catch ({}: SomeError)`", var.s)));
             }
-            catches.push(Catch { var, ty, handler: self.block()? });
+            let handler = self.block()?;
+            catches.extend(also.into_iter().map(|t| Catch { var: var.clone(), ty: Some(t), handler: handler.clone() }));
+            catches.push(Catch { var, ty, handler });
         }
         let at = body.span;
         let whole = |kind| Box::new(Expr { kind, span: at });
@@ -2063,6 +2265,12 @@ impl Parser {
         let depth = std::mem::replace(&mut self.depth, 0);
         let s = self.stmt()?;
         self.depth = depth;
+        if !self.more.is_empty() {
+            let mut stmts = vec![s];
+            stmts.append(&mut self.more);
+            let span = stmts[0].span;
+            return Ok(Expr { span, kind: EK::Block(Block { stmts, span }) });
+        }
         Ok(match s.kind {
             SK::Expr(e) => e,
             _ => Expr { span: s.span, kind: EK::Block(Block { span: s.span, stmts: vec![s] }) },
@@ -2101,6 +2309,8 @@ impl Parser {
                 "==" => (Eq, 3, 1),
                 "!=" => (Ne, 3, 1),
                 "<" => (Lt, 4, 1),
+                ">" if self.shift_set() => return None,
+                ">" if self.is_at(1, ">") && self.is_at(2, ">") && self.at(1).span.lo == self.span().hi && self.at(2).span.lo == self.at(1).span.hi => (Ushr, 11, 3),
                 ">" if self.is_at(1, ">") && self.at(1).span.lo == self.span().hi => (Shr, 11, 2),
                 ">" => (Gt, 4, 1),
                 "<=" => (Le, 4, 1),
@@ -2206,11 +2416,38 @@ impl Parser {
         let op = match self.tok() {
             Tok::Sym("-") => UnOp::Neg,
             Tok::Sym("!") => UnOp::Not,
-            Tok::Sym("!!" | "--") => {
+            Tok::Sym("!!") => {
                 self.bump();
                 return self.unary();
             }
-            _ => return self.postfix(),
+            Tok::Sym(s @ ("++" | "--")) => {
+                let op = if *s == "++" { BinOp::Add } else { BinOp::Sub };
+                self.bump();
+                let e = self.unary()?;
+                if !changes(&e) {
+                    return if op == BinOp::Sub { Ok(e) } else { Err(Diag::error("syntax", lo.to(e.span), "`++` needs a variable that it can change")) };
+                }
+                let span = lo.to(e.span);
+                return Ok(self.step(e, op, true, span));
+            }
+            // All bits the other way around
+            Tok::Sym("~") => {
+                self.bump();
+                let e = self.unary()?;
+                let span = lo.to(e.span);
+                return Ok(Expr { kind: EK::Binary(BinOp::BitXor, Box::new(e), Box::new(Expr { kind: EK::Int(-1), span })), span });
+            }
+            _ => {
+                let mut e = self.postfix()?;
+                // `pet as Dog`
+                while self.word("as") && !self.nl() && (matches!(self.at(1).tok, Tok::Ident(_)) || self.is_at(1, "?") || self.is_at(1, "(")) {
+                    self.bump();
+                    let maybe = self.eat("?");
+                    let t = self.ty()?;
+                    e = Expr { span: lo.to(t.span), kind: EK::As(Box::new(e), t, maybe) };
+                }
+                return Ok(e);
+            }
         };
         self.bump();
         let e = self.unary()?;
@@ -2249,6 +2486,25 @@ impl Parser {
                 break;
             }
             let (lo, tall) = (e.span, self.tall);
+            if (self.is("++") || self.is("--")) && changes(&e) {
+                let op = if self.is("++") { BinOp::Add } else { BinOp::Sub };
+                let span = lo.to(self.bump().span);
+                return Ok(self.step(e, op, false, span));
+            }
+            if self.is("::") {
+                self.bump();
+                let name = self.name("a function name")?;
+                e = Expr { span: lo.to(name.span), kind: EK::Refer(Box::new(e), name) };
+                continue;
+            }
+            // `super<Walker>.move()`
+            if self.is("<") && matches!(&e.kind, EK::Name(n) if n == "super") {
+                self.bump();
+                let t = self.name("an interface")?;
+                self.expect(">")?;
+                e = Expr { span: lo.to(self.prev()), kind: EK::Name(format!("super<{}>", t.s)) };
+                continue;
+            }
             if self.is(".") || self.is("?.") {
                 let safe = self.is("?.");
                 self.bump();
@@ -2465,6 +2721,11 @@ impl Parser {
                     1 => return Ok(Expr { span: lo.to(self.prev()), ..items.pop().unwrap() }),
                     _ => EK::Tuple(items),
                 }
+            }
+            // `::half`, as in Kotlin
+            Tok::Sym("::") => {
+                self.bump();
+                EK::Name(self.name("a function name")?.s)
             }
             Tok::Sym("[") => self.bracket()?,
             Tok::Sym("{") => return self.lambda(),

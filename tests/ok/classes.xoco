@@ -2,12 +2,12 @@ class Node<T>(value: T, var next: Node<T>?)
 class Stack<T> {
     private var head: Node<T>? = null
     var size = 0
-    mut fun push(own v: T) {
+    mutate function push(own v: T) {
         val old = head.take()
         head = Node(v, old)
         size += 1
     }
-    mut fun pop(): T? {
+    mutate function pop(): T? {
         val top = head.take() ?: return null
         head = top.next
         size -= 1
@@ -16,23 +16,23 @@ class Stack<T> {
 }
 class Game {
     var players: List<Player> = []
-    static fun demo(): Game {
+    static function demo(): Game {
         var g = Game()
         g.players.add(Player("Zoe"))
         g.players.add(Player("Max"))
         return g
     }
-    mut fun hit(i: Int, by: Int) {
+    mutate function hit(i: Int, by: Int) {
         players[i].health -= by
         if (players[i].health <= 0) players.removeAt(i)
     }
 }
 class Player(name: String) { var health = 100; var bag: Map<String, Int> = [:] }
 data class Vec(x: Int, y: Int) {
-    fun plus(o: Vec): Vec = Vec(x + o.x, y + o.y)
-    fun times(k: Int): Vec = Vec(x * k, y * k)
+    function plus(o: Vec): Vec = Vec(x + o.x, y + o.y)
+    function times(k: Int): Vec = Vec(x * k, y * k)
 }
-fun main() {
+function main() {
     var s = Stack<String>()
     s.push("a"); s.push("b")
     println(s.pop()); println(s.size); println(s.pop()); println(s.pop())

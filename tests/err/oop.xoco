@@ -1,72 +1,72 @@
 //# private ~ only `A` and its child classes
 class A(protected var x: Int)
-fun main() { println(A(1).x) }
+function main() { println(A(1).x) }
 //# private ~ only `A` and its child classes
-class A { protected fun g(): Int = 1 }
-fun main() { println(A().g()) }
+class A { protected function g(): Int = 1 }
+function main() { println(A().g()) }
 //# private
 class A { private static val K = 1 }
-fun main() { println(A.K) }
+function main() { println(A.K) }
 //# static-var ~ `static val n = Shared(0)`
 class A { static var n = 0 }
-fun main() { println(A.n) }
+function main() { println(A.n) }
 //# not-changeable ~ this is a constant
 val XS = [1, 2]
-fun main() { XS.add(3) }
+function main() { XS.add(3) }
 //# not-changeable ~ this is a constant
 class D { static val YS = [[1]] }
-fun main() { D.YS[0].add(4) }
+function main() { D.YS[0].add(4) }
 //# bad-assignment ~ this is a constant
 val XS = [1, 2]
-fun main() { XS[0] = 3 }
+function main() { XS[0] = 3 }
 //# inheritance ~ would build on itself
 interface A : B
 interface B : A
-fun main() { println(1) }
+function main() { println(1) }
 //# not-an-interface
 class A
 interface B : A
-fun main() { println(1) }
+function main() { println(1) }
 //# missing-method ~ add `val name: String`
 interface Named { val name: String }
 class D : Named
-fun main() { println(1) }
+function main() { println(1) }
 //# signature
 interface Named { val name: String }
 class D(name: Int) : Named
-fun main() { println(1) }
-//# missing-method ~ fun compareTo(other: V): Int
+function main() { println(1) }
+//# missing-method ~ function compareTo(other: V): Int
 class V(n: Int) : Comparable
-fun main() { println(V(1)) }
-//# not-comparable ~ fun compareTo(other: V): Int
+function main() { println(V(1)) }
+//# not-comparable ~ function compareTo(other: V): Int
 class V(n: Int)
-fun main() { println([V(1)].sorted()) }
+function main() { println([V(1)].sorted()) }
 //# not-callable ~ leave out the parentheses: `.area`
 class R(var w: Float) { val area: Float get() = w }
-fun main() { println(R(1.0).area()) }
+function main() { println(R(1.0).area()) }
 //# needless-override
 class A { override val x = 1 }
-fun main() { println(A().x) }
+function main() { println(A().x) }
 //# duplicate
 class A(x: Int) { val x: Int get() = 1 }
-fun main() { println(A(1).x) }
+function main() { println(A(1).x) }
 //# not-constant
-fun f(): Int = 1
+function f(): Int = 1
 val X = f()
-fun main() { println(X) }
+function main() { println(X) }
 //# unknown-name
 class A { class B(n: Int) }
-fun main() { println(B(1)) }
+function main() { println(B(1)) }
 //# syntax ~ : this(name, 0)
 class A { constructor(x: Int) { } }
-fun main() { println(1) }
+function main() { println(1) }
 //# syntax ~ an interface cannot hold a value
 interface A { val x: Int = 1 }
-fun main() { println(1) }
+function main() { println(1) }
 //# abstract ~ one of its child classes
 sealed class A
 class B : A()
-fun main() { println(A()) }
+function main() { println(A()) }
 //# stops: n must be positive
 class T(n: Int) { init { assert(n > 0, "n must be positive") } }
-fun main() { println(T(0)) }
+function main() { println(T(0)) }

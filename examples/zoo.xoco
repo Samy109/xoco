@@ -1,48 +1,48 @@
 // Classes that build on each other: a parent, its children, and an interface.
 
 interface Swimmer {
-    fun swim(): String
+    function swim(): String
 }
 
 abstract class Animal(name: String) {
     var hunger = 5
 
-    abstract fun sound(): String
+    abstract function sound(): String
 
-    fun speak(): String = "$name says ${sound()}"
+    function speak(): String = "$name says ${sound()}"
 
-    mut fun eat(food: Int) {
+    mutate function eat(food: Int) {
         hunger = max(0, hunger - food)
     }
 }
 
 class Lion(name: String) : Animal(name) {
-    override fun sound(): String = "ROAR"
+    override function sound(): String = "ROAR"
 
     // A lion needs twice as much as the others.
-    override mut fun eat(food: Int) {
+    override mutate function eat(food: Int) {
         super.eat(food / 2)
     }
 }
 
 class Penguin(name: String) : Animal(name), Swimmer {
-    override fun sound(): String = "honk"
-    fun swim(): String = "$name dives in"
+    override function sound(): String = "honk"
+    function swim(): String = "$name dives in"
 }
 
 class Zoo {
     var animals: List<Animal> = []
 
-    mut fun add(own animal: Animal) { animals.add(animal) }
+    mutate function add(own animal: Animal) { animals.add(animal) }
 
-    mut fun feed(food: Int) {
-        for (mut a in animals) a.eat(food)
+    mutate function feed(food: Int) {
+        for (mutate a in animals) a.eat(food)
     }
 
-    fun hungry(): List<String> = [a.name for a in animals if a.hunger > 0]
+    function hungry(): List<String> = [a.name for a in animals if a.hunger > 0]
 }
 
-fun main() {
+function main() {
     var zoo = Zoo()
     zoo.add(Lion("Leo"))
     zoo.add(Penguin("Pip"))

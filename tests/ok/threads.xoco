@@ -1,14 +1,14 @@
-fun slowSquare(n: Int): Int {
+function slowSquare(n: Int): Int {
     sleep(10)
     return n * n
 }
 
 class Counter {
     var hits: Map<String, Int> = [:]
-    mut fun hit(key: String) { hits[key] = (hits[key] ?: 0) + 1 }
+    mutate function hit(key: String) { hits[key] = (hits[key] ?: 0) + 1 }
 }
 
-fun main() {
+function main() {
     // Results come back through tasks.
     val tasks = [spawn { slowSquare(n) } for n in 1..5]
     println(tasks.map { it.wait() })

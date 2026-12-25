@@ -1,9 +1,9 @@
 import lib.shapes
 import lib.words
 
-fun area(): String = "my own area"
+function area(): String = "my own area"
 
-fun main() {
+function main() {
     val b = Box(2, 3)
     println(shapes.area(b))
     println(area())

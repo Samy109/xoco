@@ -1,7 +1,7 @@
 // Reading through `?:`, `?.`, `if` and `when` leaves the originals alone.
 class Bag(var items: List<String>, var spare: List<String>?)
-fun size(xs: List<String>): Int = xs.size
-fun main() {
+function size(xs: List<String>): Int = xs.size
+function main() {
     val a = ["a"]
     val b = ["b", "c"]
     println(if (a.size > 1) a else b)

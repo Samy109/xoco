@@ -11,14 +11,14 @@ println(4 / z[0])
 //# stops: null
 println("x".toInt()!!)
 //# stops: my reason
-fun main() { panic("my reason") }
+function main() { panic("my reason") }
 //# stops: math
 assert([1].size == 2, "math")
 //# stops: inside
-fun main() {
+function main() {
     val t = spawn { if ([1].size == 1) panic("inside") }
     t.wait()
 }
 //# stops: calling itself
-fun down(n: Int): Int = 1 + down(n + 1)
+function down(n: Int): Int = 1 + down(n + 1)
 println(down(0))

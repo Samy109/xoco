@@ -107,7 +107,7 @@ fn many(cmd: &str, names: &[String]) -> ExitCode {
             }
             continue;
         }
-        if !text.lines().any(|l| l.trim_start().starts_with("test \"")) {
+        if !has_tests(&text) {
             continue;
         }
         ran += 1;
@@ -128,6 +128,10 @@ fn many(cmd: &str, names: &[String]) -> ExitCode {
         println!("{}", if cmd == "test" { "There are no tests here. A test looks like: test \"adding works\" { assert(1 + 1 == 2) }" } else { "Everything was tidy already." });
     }
     if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn has_tests(text: &str) -> bool {
+    text.lines().any(|l| l.trim_start().starts_with("test \""))
 }
 
 fn main() -> ExitCode {
@@ -187,7 +191,9 @@ fn run() -> ExitCode {
     }
     let found = if Path::new(file).is_file() { PathBuf::from(file) } else { with_ending(file) };
     let entry = found.as_path();
-    let Some(code) = front(entry, Make::default()) else { return ExitCode::FAILURE };
+    // A file of tests needs no `main`.
+    let tests = cmd == "check" && std::fs::read_to_string(entry).is_ok_and(|t| has_tests(&t));
+    let Some(code) = front(entry, Make { tests, ..Make::default() }) else { return ExitCode::FAILURE };
     match cmd.as_str() {
         "check" => {
             println!("No mistakes found.");
@@ -208,6 +214,8 @@ fn run() -> ExitCode {
     };
     if cmd == "build" {
         let out = match rest.iter().position(|a| a == "-o").and_then(|i| rest.get(i + 1)) {
+            // Windows only starts what is called `.exe`.
+            Some(o) if cfg!(windows) && !o.to_lowercase().ends_with(".exe") => PathBuf::from(format!("{o}.exe")),
             Some(o) => PathBuf::from(o),
             None => entry.with_extension(std::env::consts::EXE_EXTENSION),
         };

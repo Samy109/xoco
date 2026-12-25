@@ -1,0 +1,350 @@
+// `import collections`: more ways to keep things, for when a List, Map or Set is not enough.
+
+/// First in, first out.
+class Queue<T>() {
+    private var back: List<T> = []
+    private var front: List<T> = []
+
+    /// Goes to the end of the line.
+    mutate function add(own item: T) {
+        back.add(own item)
+    }
+
+    /// Take out the item that has waited longest.
+    mutate function poll(): T? {
+        if (front.isEmpty()) {
+            front = back.$takeAll()
+            front.reverse()
+        }
+        return front.removeLast()
+    }
+
+    /// Look at the item that comes next.
+    function peek(): T? = front.last() ?: back.first()
+
+    val size: Int get() = front.size + back.size
+
+    /// Is there nothing in it?
+    function isEmpty(): Bool = size == 0
+
+    /// Is there something in it?
+    function isNotEmpty(): Bool = size > 0
+
+    /// Takes everything out.
+    mutate function clear() {
+        front = []
+        back = []
+    }
+
+    /// A list of copies, in the order in which they would come out.
+    function toList(): List<T> = front.reversed() + back
+
+    /// What a `for` loop goes through.
+    function iterator(): List<T> = toList()
+
+    override function toString(): String = toList().toString()
+}
+
+/// Last in, first out.
+class Stack<T>() {
+    private var items: List<T> = []
+
+    /// Puts one on top.
+    mutate function push(own item: T) {
+        items.add(own item)
+    }
+
+    /// Take the top item off.
+    mutate function pop(): T? = items.removeLast()
+
+    /// The top one, which stays where it is.
+    function peek(): T? = items.last()
+
+    val size: Int get() = items.size
+
+    /// Is there nothing in it?
+    function isEmpty(): Bool = items.isEmpty()
+
+    /// Is there something in it?
+    function isNotEmpty(): Bool = !items.isEmpty()
+
+    /// Takes everything out.
+    mutate function clear() {
+        items = []
+    }
+
+    /// From the top down.
+    function toList(): List<T> = items.reversed()
+
+    /// What a `for` loop goes through.
+    function iterator(): List<T> = toList()
+
+    override function toString(): String = toList().toString()
+}
+
+// Both priority queues are a heap: every item comes before the two at twice its place.
+private function <T> rise(mutate items: List<T>, order: (T, T) -> Int) {
+    var i = items.size - 1
+    while (i > 0 && order(items[i], items[(i - 1) / 2]) < 0) {
+        items.swap(i, (i - 1) / 2)
+        i = (i - 1) / 2
+    }
+}
+
+private function <T> sink(mutate items: List<T>, order: (T, T) -> Int): T? {
+    if (items.isEmpty()) return null
+    items.swap(0, items.size - 1)
+    val first = items.removeLast()
+    var i = 0
+    while (2 * i + 1 < items.size) {
+        var best = 2 * i + 1
+        if (best + 1 < items.size && order(items[best + 1], items[best]) < 0) best += 1
+        if (order(items[best], items[i]) >= 0) break
+        items.swap(i, best)
+        i = best
+    }
+    return first
+}
+
+/// Gives back the smallest item first, however they were added.
+class PriorityQueue<T: Comparable>() {
+    private var items: List<T> = []
+
+    /// Puts one in. It comes out when nothing smaller is left.
+    mutate function add(own item: T) {
+        items.add(own item)
+        rise(mutate items, { a, b -> a.compareTo(b) })
+    }
+
+    /// Puts in every item of a list.
+    mutate function addAll(all: List<T>) {
+        for (item in all) add(item.clone())
+    }
+
+    /// Take out the item that comes first.
+    mutate function poll(): T? = sink(mutate items, { a, b -> a.compareTo(b) })
+
+    /// Look at the item that comes first.
+    function peek(): T? = items.first()
+
+    val size: Int get() = items.size
+
+    /// Is there nothing in it?
+    function isEmpty(): Bool = items.isEmpty()
+
+    /// Is there something in it?
+    function isNotEmpty(): Bool = !items.isEmpty()
+
+    /// Takes everything out.
+    mutate function clear() {
+        items = []
+    }
+
+    /// All items in the order in which they would come out.
+    function toList(): List<T> = items.sortedWith({ a, b -> a.compareTo(b) })
+
+    /// What a `for` loop goes through.
+    function iterator(): List<T> = toList()
+
+    override function toString(): String = toList().toString()
+}
+
+/// Gives back first what your own rule puts first, as in `sortedWith`.
+class PriorityQueueBy<T>(private val order: (T, T) -> Int) {
+    private var items: List<T> = []
+
+    /// Puts one in. It comes out when its turn has come.
+    mutate function add(own item: T) {
+        items.add(own item)
+        rise(mutate items, order)
+    }
+
+    /// Puts in every item of a list.
+    mutate function addAll(all: List<T>) {
+        for (item in all) add(item.clone())
+    }
+
+    /// Take out the item that comes first.
+    mutate function poll(): T? = sink(mutate items, order)
+
+    /// Look at the item that comes first.
+    function peek(): T? = items.first()
+
+    val size: Int get() = items.size
+
+    /// Is there nothing in it?
+    function isEmpty(): Bool = items.isEmpty()
+
+    /// Is there something in it?
+    function isNotEmpty(): Bool = !items.isEmpty()
+
+    /// Takes everything out.
+    mutate function clear() {
+        items = []
+    }
+
+    /// All items in the order in which they would come out.
+    function toList(): List<T> = items.sortedWith(order)
+
+    /// What a `for` loop goes through.
+    function iterator(): List<T> = toList()
+
+    override function toString(): String = toList().toString()
+}
+
+/// A map that keeps its keys in order.
+class SortedMap<K: Comparable, V>() {
+    private var names: List<K> = []
+    private var items: List<V> = []
+
+    /// Where `key` is, or would be.
+    private function spot(key: K): Int {
+        var low = 0
+        var high = names.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (names[middle] < key) low = middle + 1 else high = middle
+        }
+        return low
+    }
+
+    private function has(at: Int, key: K): Bool = at < names.size && names[at].compareTo(key) == 0
+
+    /// The value for a key, or `null`. Also written `m[key]`.
+    function get(key: K): V? {
+        val at = spot(key)
+        return if (has(at, key)) items[at].clone() else null
+    }
+
+    /// Keeps a value for a key. Also written `m[key] = value`.
+    mutate function set(own key: K, own value: V) {
+        val at = spot(key)
+        if (has(at, key)) {
+            items[at] = value
+        } else {
+            names.insert(at, own key)
+            items.insert(at, own value)
+        }
+    }
+
+    /// Takes a key out, and gives back its value.
+    mutate function remove(key: K): V? {
+        val at = spot(key)
+        if (!has(at, key)) return null
+        names.removeAt(at)
+        return items.removeAt(at)
+    }
+
+    /// Is there a value for this key?
+    function containsKey(key: K): Bool = has(spot(key), key)
+
+    val size: Int get() = names.size
+
+    /// Is there nothing in it?
+    function isEmpty(): Bool = names.isEmpty()
+
+    /// Is there something in it?
+    function isNotEmpty(): Bool = !names.isEmpty()
+
+    /// Takes everything out.
+    mutate function clear() {
+        names = []
+        items = []
+    }
+
+    /// The smallest key, or `null`.
+    function firstKey(): K? = names.first()
+
+    /// The largest key, or `null`.
+    function lastKey(): K? = names.last()
+
+    /// The largest key that is not above `key`.
+    function floorKey(key: K): K? {
+        val at = spot(key)
+        if (has(at, key)) return names[at].clone()
+        return if (at > 0) names[at - 1].clone() else null
+    }
+
+    /// The smallest key that is not below `key`.
+    function ceilingKey(key: K): K? {
+        val at = spot(key)
+        return if (at < names.size) names[at].clone() else null
+    }
+
+    /// Copies of all keys, in order.
+    function keys(): List<K> = names.clone()
+
+    /// Copies of all values, in the order of their keys.
+    function values(): List<V> = items.clone()
+
+    /// Pairs of a key and its value, in order.
+    function toList(): List<(K, V)> = names.zip(items)
+
+    /// What a `for` loop goes through.
+    function iterator(): List<(K, V)> = toList()
+
+    override function toString(): String = "[" + toList().map { "${it.0}: ${it.1}" }.joinToString() + "]"
+}
+
+/// A set that keeps its items in order.
+class SortedSet<T: Comparable>() {
+    private var items: List<T> = []
+
+    private function spot(item: T): Int {
+        var low = 0
+        var high = items.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (items[middle] < item) low = middle + 1 else high = middle
+        }
+        return low
+    }
+
+    private function has(at: Int, item: T): Bool = at < items.size && items[at].compareTo(item) == 0
+
+    /// `false` if it was there already.
+    mutate function add(own item: T): Bool {
+        val at = spot(item)
+        if (has(at, item)) return false
+        items.insert(at, own item)
+        return true
+    }
+
+    /// Takes one out. Gives `false` if it was not there.
+    mutate function remove(item: T): Bool {
+        val at = spot(item)
+        if (!has(at, item)) return false
+        items.removeAt(at)
+        return true
+    }
+
+    /// Is it in the set? Also written `x in set`.
+    function contains(item: T): Bool = has(spot(item), item)
+
+    val size: Int get() = items.size
+
+    /// Is there nothing in it?
+    function isEmpty(): Bool = items.isEmpty()
+
+    /// Is there something in it?
+    function isNotEmpty(): Bool = !items.isEmpty()
+
+    /// Takes everything out.
+    mutate function clear() {
+        items = []
+    }
+
+    /// The smallest one, or `null`.
+    function first(): T? = items.first()
+
+    /// The largest one, or `null`.
+    function last(): T? = items.last()
+
+    /// A list of copies, in order.
+    function toList(): List<T> = items.clone()
+
+    /// What a `for` loop goes through.
+    function iterator(): List<T> = items.clone()
+
+    override function toString(): String = items.toString()
+}

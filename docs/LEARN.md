@@ -36,6 +36,22 @@ The basic kinds of value are `Int` (whole numbers), `Float` (numbers with a poin
 (text), `Bool` (`true` or `false`) and `Char` (one letter, as in `'a'`). You rarely write them,
 because Xoco works them out.
 
+A name can get its value later. Xoco makes sure that it has one on every way before you use it:
+
+```xoco
+val age = 12
+val group: String
+if (age < 13) {
+    group = "child"
+} else {
+    group = "teenager"
+}
+println(group)
+```
+```text
+child
+```
+
 ## 3. Make decisions
 
 ```xoco
@@ -63,6 +79,40 @@ That is 5 euros
 `&&` means "and", `||` means "or", `!` means "not". `when` must cover every possibility: if you
 forget one, Xoco tells you which.
 
+A case can hold several values or a range, and `when` without a value in front takes the first line that
+is true. `if` gives a value too:
+
+```xoco
+function kind(n: Int): String = when (n) {
+    0 -> "nothing"
+    1, 2, 3 -> "a few"
+    in 4..99 -> "many"
+    else -> "a lot"
+}
+
+function main() {
+    for (n in [0, 2, 50, 1000]) print("${kind(n)}, ")
+    println()
+
+    val rain = true
+    val cold = false
+    val wear = when {
+        rain && cold -> "a thick coat"
+        rain -> "a raincoat"
+        else -> "a shirt"
+    }
+    println(wear)
+
+    val size = if (wear.size > 10) "long" else "short"
+    println(size)
+}
+```
+```text
+nothing, a few, many, a lot, 
+a raincoat
+short
+```
+
 ## 4. Repeat
 
 ```xoco
@@ -79,6 +129,20 @@ println(n)
 ```text
 1 2 3 3 2 1 0 5 hey hey 
 128
+```
+
+`do` looks at the condition afterwards, so it runs at least once:
+
+```xoco
+var n = 1
+do {
+    print("$n ")
+    n *= 3
+} while (n < 30)
+println()
+```
+```text
+1 3 9 27 
 ```
 
 `break` leaves a loop and `continue` goes on to the next round. To leave an outer loop, give it a
@@ -100,13 +164,13 @@ small small big small
 ## 5. Write functions
 
 ```xoco
-fun add(a: Int, b: Int): Int {
+function add(a: Int, b: Int): Int {
     return a + b
 }
 
-fun greet(name: String, word: String = "Hello") = "$word, $name!"
+function greet(name: String, word: String = "Hello") = "$word, $name!"
 
-fun main() {
+function main() {
     println(add(2, 3))
     println(greet("Bob"))
     println(greet("Bob", word = "Bye"))
@@ -124,11 +188,11 @@ Functions can share a name if they take different things. `...` accepts any numb
 and they arrive as a list:
 
 ```xoco
-fun area(side: Int): Int = side * side
-fun area(width: Int, height: Int): Int = width * height
-fun total(numbers: Int...): Int = numbers.sum()
+function area(side: Int): Int = side * side
+function area(width: Int, height: Int): Int = width * height
+function total(numbers: Int...): Int = numbers.sum()
 
-fun main() {
+function main() {
     println(area(3), area(3, 4))
     println(total(), total(1, 2, 3))
 }
@@ -147,7 +211,7 @@ them:
 class Counter(String name) {
     int count = 0;
 
-    mut void add(int amount) {
+    mutate void add(int amount) {
         this.count += amount;
     }
 
@@ -170,9 +234,39 @@ apples: 3
 
 `void` means "gives nothing back". `int` and `long` are other names for `Int`, `double` and `float`
 for `Float`, `boolean` for `Bool`, and `char` for `Char`. A variable made this way can change, unless
-you write `final` in front.
+you write `final` in front. Only what stands in the parentheses of a class stays the same, unless you
+write `var int age`.
 
-`mut` is the one new word: it marks a function that changes its object. Chapter 8 says more about it.
+`mutate` is the one new word: it marks a function that changes its object. Chapter 8 says more about it.
+
+In older programs you may see `fun` for `function` and `mut` for `mutate`. These short words still work, and
+`xoco format` turns them into the long ones.
+
+Most of what you know from Java is there, sometimes under a shorter name:
+
+| Java | Xoco |
+|---|---|
+| `new Dog("Rex")` | `Dog("Rex")` |
+| `class A extends B implements C` | `class A : B(), C` |
+| `System.out.println(x)` | `println(x)` |
+| `ArrayList`, `HashMap`, `HashSet` | `List`, `Map`, `Set`, all built in |
+| `ArrayDeque`, `Stack`, `PriorityQueue`, `TreeMap`, `TreeSet` | `Queue`, `Stack`, `PriorityQueue`, `SortedMap`, `SortedSet` from `import collections` |
+| `LocalDate`, `LocalDateTime` | `Date`, `DateTime` from `import time` |
+| `x instanceof Dog`, `(Dog) x` | `x is Dog`, `x as Dog` |
+| `switch` | `when` |
+| `a ? b : c`, `i++`, `x <<= 2`, `x >>> 1`, `~x` | the same |
+| `for (int i = 0, j = 9; i < j; i++, j--)` | the same |
+| `String::toUpperCase` | `String::uppercase` |
+| `catch (A \| B e)` | `catch (e: A \| B)` |
+| `equals`, `hashCode`, `compareTo`, `toString`, `iterator` | the same |
+| `record Point(int x, int y)` | `data class Point(int x, int y)` |
+| `Optional<Dog>` | `Dog?` |
+| `synchronized`, `AtomicInteger` | `Shared` |
+| `"""` text blocks | the same, with `.trimIndent()` |
+
+What is not there, on purpose: a garbage collector, changeable `static` values, and `null` where the
+type does not say `?`. There is also no `Object` or `Any`: when a list holds different things, give them
+an interface or a parent class together, as in chapter 8, and write `List<Animal>`.
 
 ## 6. Lists, maps and sets
 
@@ -222,6 +316,25 @@ println([(x, y) for x in 1..2 for y in 1..2])
 [(1, 1), (1, 2), (2, 1), (2, 2)]
 ```
 
+A map gives `null` for a key that is not there, so say with `?:` what to use then. An empty list or map
+needs its type: `var names: List<String> = []`, `var ages = Map<String, Int>()`.
+
+```xoco
+var counts = Map<Char, Int>()
+for (c in "banana") counts[c] = (counts[c] ?: 0) + 1
+println(counts)
+var g = Map<Int, List<String>>()
+for (w in ["fig", "pear", "plum"]) g.getOrPut(w.size) { [] }.add(w)
+println(g)
+```
+```text
+['b': 1, 'a': 3, 'n': 2]
+[3: ["fig"], 4: ["pear", "plum"]]
+```
+
+`getOrPut` gives the value for a key, and puts one there first if there is none. `ages.remove("Ann")` takes a
+key out, and `ages.keys` and `ages.values` are lists.
+
 Take a part with `[from..to]`, build a map in one line, and unpack pairs into names:
 
 ```xoco
@@ -238,7 +351,51 @@ println(small + large)
 ```
 
 `{ ... }` after a function name is a *lambda*: a small piece of code you hand over. `it` is the
-value it gets. To name it, write `{ n -> n * 2 }`.
+value it gets. To name it, write `{ n -> n * 2 }`. A function that is there already can be handed over
+by its name, with `::`. And `sortedWith` lets you say yourself which of two comes first:
+
+```xoco
+val words = ["pear", "fig", "banana"]
+println(words.map(String::uppercase))
+println(words.sortedWith { a, b -> b.size - a.size })
+```
+```text
+["PEAR", "FIG", "BANANA"]
+["banana", "pear", "fig"]
+```
+
+### Queues, stacks and things in order
+
+`import collections` brings five more. A `Queue` gives back what came first, a `Stack` what came last,
+and a `PriorityQueue` the smallest. `SortedMap` and `SortedSet` always keep their order:
+
+```xoco
+import collections
+
+function main() {
+    var line = Queue<String>()
+    line.add("Ann")
+    line.add("Bo")
+    println(line.poll(), line.size)
+
+    var jobs = PriorityQueue<Int>()
+    for (n in [7, 2, 5]) jobs.add(n)
+    while (jobs.isNotEmpty()) print("${jobs.poll() ?: 0} ")
+    println()
+
+    var prices = SortedMap<Int, String>()
+    prices[10] = "small"
+    prices[50] = "large"
+    println(prices.floorKey(30), prices)
+}
+```
+```text
+Ann 1
+2 5 7 
+10 [10: small, 50: large]
+```
+
+`PriorityQueueBy({ a, b -> b - a })` takes its own order. Taking something from an empty one gives `null`.
 
 ## 7. Something might be missing
 
@@ -264,6 +421,7 @@ HI
 ```
 
 `value!!` means "I am sure it is there". If you are wrong, the program stops and shows the line.
+`name?.let { println(it) }` runs only when there is a value.
 
 ## 8. Make your own types
 
@@ -271,14 +429,14 @@ HI
 class Dog(name: String) {
     var energy = 10
 
-    fun describe(): String = "$name has $energy energy"
+    function describe(): String = "$name has $energy energy"
 
-    mut fun play(minutes: Int) {
+    mutate function play(minutes: Int) {
         energy -= minutes
     }
 }
 
-fun main() {
+function main() {
     var rex = Dog("Rex")
     rex.play(3)
     println(rex.describe())
@@ -289,17 +447,18 @@ Rex has 7 energy
 ```
 
 - What goes in the parentheses is what you need to make one. There is no `new`.
-- A function that changes its object says so: `mut fun`.
+- It is a field already: write `$name` or `rex.name`, and do not declare it again inside.
+- A function that changes its object says so: `mutate function`.
 - `private` hides a field or function from the outside.
 
 A `data class` is for plain facts:
 
 ```xoco
 data class Point(x: Int, y: Int) {
-    fun plus(other: Point): Point = Point(x + other.x, y + other.y)
+    function plus(other: Point): Point = Point(x + other.x, y + other.y)
 }
 
-fun main() {
+function main() {
     val p = Point(1, 2)
     println(p + Point(10, 10))
     println(p.copy(y = 9))
@@ -321,13 +480,13 @@ enum Shape {
     Nothing
 }
 
-fun area(s: Shape): Float = when (s) {
+function area(s: Shape): Float = when (s) {
     Circle(r) -> 3.14 * r * r
     Square(side) -> side * side
     Nothing -> 0.0
 }
 
-fun main() {
+function main() {
     for (s in [Shape.Circle(1.0), Shape.Square(3.0), Shape.Nothing]) println(area(s))
 }
 ```
@@ -341,14 +500,14 @@ An `interface` is a promise about what something can do:
 
 ```xoco
 interface Speaker {
-    fun sound(): String
-    fun speak(): String = "It says ${sound()}"
+    function sound(): String
+    function speak(): String = "It says ${sound()}"
 }
 
-class Cat : Speaker { fun sound(): String = "meow" }
-class Robot(id: Int) : Speaker { fun sound(): String = "beep $id" }
+class Cat : Speaker { function sound(): String = "meow" }
+class Robot(id: Int) : Speaker { function sound(): String = "beep $id" }
 
-fun main() {
+function main() {
     val all: List<Speaker> = [Cat(), Robot(7)]
     for (s in all) {
         println(s.speak())
@@ -365,11 +524,11 @@ robot number 7
 If an interface asks for one function only, a lambda will do:
 
 ```xoco
-interface Rule { fun allows(age: Int): Bool }
+interface Rule { function allows(age: Int): Bool }
 
-fun check(rule: Rule, age: Int) { println(rule.allows(age) ? "come in" : "sorry") }
+function check(rule: Rule, age: Int) { println(rule.allows(age) ? "come in" : "sorry") }
 
-fun main() {
+function main() {
     check({ it >= 12 }, 10)
     check({ it < 100 }, 10)
 }
@@ -382,9 +541,9 @@ come in
 You can also add functions to types that already exist:
 
 ```xoco
-fun String.shout(): String = this.uppercase() + "!"
+function String.shout(): String = this.uppercase() + "!"
 
-fun main() { println("hey".shout()) }
+function main() { println("hey".shout()) }
 ```
 ```text
 HEY!
@@ -397,20 +556,20 @@ A class can extend one other class, as in Java. It gets everything the parent ha
 
 ```xoco
 abstract class Animal(name: String) {
-    abstract fun sound(): String
-    fun speak(): String = "$name says ${sound()}"
+    abstract function sound(): String
+    function speak(): String = "$name says ${sound()}"
 }
 
 class Cow(name: String) : Animal(name) {
-    override fun sound(): String = "moo"
+    override function sound(): String = "moo"
 }
 
 class Dog(name: String, tricks: Int) : Animal(name) {
-    override fun sound(): String = "woof"
-    override fun speak(): String = super.speak() + " and knows $tricks tricks"
+    override function sound(): String = "woof"
+    override function speak(): String = super.speak() + " and knows $tricks tricks"
 }
 
-fun main() {
+function main() {
     val all: List<Animal> = [Cow("Bella"), Dog("Rex", 3)]
     for (a in all) println(a.speak())
 }
@@ -433,12 +592,12 @@ sealed class Ticket(price: Int)
 class Child(price: Int, age: Int) : Ticket(price)
 class Adult(price: Int) : Ticket(price)
 
-fun describe(t: Ticket): String = when (t) {
+function describe(t: Ticket): String = when (t) {
     is Child -> "child of ${t.age}, ${t.price} euros"
     is Adult -> "adult, ${t.price} euros"
 }
 
-fun main() {
+function main() {
     println(describe(Child(5, 9)))
     println(describe(Adult(10)))
 }
@@ -448,12 +607,150 @@ child of 9, 5 euros
 adult, 10 euros
 ```
 
+`is` asks which kind something is, and after that Xoco treats it as that kind. `as` says it straight
+away, and stops the program if you are wrong. `as?` gives `null` instead:
+
+```xoco
+abstract class Pet(name: String)
+class Parrot(name: String, words: Int) : Pet(name)
+class Fish(name: String) : Pet(name)
+
+function main() {
+    val pets: List<Pet> = [Parrot("Polly", 40), Fish("Dot")]
+    for (p in pets) {
+        if (p is Parrot) println("${p.name} knows ${p.words} words")
+    }
+    println((pets[0] as Parrot).words)
+    println((pets[1] as? Parrot)?.words)
+    println(7 as double, 3.9 as int)
+}
+```
+```text
+Polly knows 40 words
+40
+null
+7.0 3
+```
+
+### Interface or abstract class?
+
+Both say what a class must be able to do. This is the difference:
+
+| | `interface` | `abstract class` |
+|---|---|---|
+| Is for | things that **can do** the same | things that **are** the same kind |
+| Keeps values | no, the class does that | yes, in its parentheses and fields |
+| How many for one class | as many as you like | one |
+| You write | `class Song : Playable` | `class Gold(...) : Account(...)` |
+
+An `interface` lists functions without a body. A class that names the interface after the `:` has to
+have all of them. A function with a body comes for free. With the types in front, as in Java:
+
+```xoco
+interface Playable {
+    int minutes();
+    String title();
+    String info() { return title() + ", " + minutes() + " min"; }
+}
+
+class Song(String name, int length) : Playable {
+    override int minutes() { return length; }
+    override String title() { return name; }
+}
+
+class Podcast(String topic) : Playable {
+    override int minutes() { return 45; }
+    override String title() { return "All about " + topic; }
+}
+
+void main() {
+    List<Playable> list = [Song("Morning", 3), Podcast("bees")];
+    for (p in list) {
+        println(p.info());
+    }
+}
+```
+```text
+Morning, 3 min
+All about bees, 45 min
+```
+
+An `abstract class` keeps what all its children share, and leaves open what each does in its own way.
+The child gives the parent its values after the `:`, as in `Account(owner, balance)`:
+
+```xoco
+abstract class Account(final String owner, var int balance) {
+    abstract int fee();
+
+    mutate void withdraw(int amount) {
+        balance -= amount + fee();
+    }
+}
+
+class Basic(String owner, int balance) : Account(owner, balance) {
+    override int fee() { return 1; }
+}
+
+class Gold(String owner, int balance) : Account(owner, balance) {
+    override int fee() { return 0; }
+}
+
+void main() {
+    Basic a = Basic("Ann", 100);
+    Gold b = Gold("Bo", 100);
+    a.withdraw(20);
+    b.withdraw(20);
+    println(a.owner + ": " + a.balance);
+    println(b.owner + ": " + b.balance);
+}
+```
+```text
+Ann: 79
+Bo: 80
+```
+
+A class can have both: first the parent, then the interfaces. This is the same idea with the types
+behind the names:
+
+```xoco
+interface Switchable { mutate function toggle() }
+interface Named { function title(): String }
+
+abstract class Device(var on: Bool) {
+    function state(): String = if (on) "on" else "off"
+}
+
+class Lamp(place: String) : Device(false), Switchable, Named {
+    override mutate function toggle() { on = !on }
+    override function title(): String = "lamp on the $place"
+}
+
+function show(thing: Named) { println(thing.title()) }
+
+function main() {
+    var lamp = Lamp("desk")
+    lamp.toggle()
+    show(lamp)
+    println(lamp.state())
+}
+```
+```text
+lamp on the desk
+on
+```
+
+- A parent class has parentheses after its name, `Device(false)`. An interface has none, `Named`.
+- If a function changes the object, the interface says `mutate` too.
+- If a class forgets a function, Xoco says `missing-method` and names it.
+- You cannot make an object of an interface or an abstract class, only of a class that builds on it.
+- Not sure? Take an interface. Take an abstract class when the children share values.
+
 ### More for classes
 
 ```xoco
 class Account private(owner: String, var cents: Int) {
     static val bank = "Xoco Bank"
-    static fun open(owner: String): Account = Account(owner, 0)
+    static function open(owner: String): Account = Account(owner, 0)
 
     init { assert(owner.isNotEmpty(), "an account needs an owner") }
 
@@ -461,12 +758,12 @@ class Account private(owner: String, var cents: Int) {
 
     var nickname: String = "none" set(value) { field = value.trim() }
 
-    mut fun deposit(amount: Int) { cents += amount }
+    mutate function deposit(amount: Int) { cents += amount }
 }
 
 object Settings { val language = "en" }
 
-fun main() {
+function main() {
     var a = Account.open("Ann")
     a.deposit(250)
     a.nickname = "  piggy  "
@@ -478,6 +775,8 @@ Xoco Bank 2.5 piggy en
 ```
 
 - `static` belongs to the class and not to one object. `init` runs when an object is made.
+- A field can get its first value in `init`: write `val area: Float`, or `final double area`, without
+  one. If it only comes later, write `late var`; using it too early stops the program.
 - `get()` works a value out each time. `set(value)` runs when somebody gives a new one; `field` is
   the stored value.
 - `private` before the parentheses means that only the class itself can make one.
@@ -485,13 +784,79 @@ Xoco Bank 2.5 piggy en
 - A second way to make an object is `constructor(side: Int) : this(side, side)`.
 - A class, enum or interface can be written inside another class: `Game.Player("Ann")`.
 
+A class can say itself what `==`, `<`, sorting and loops mean for it. It only needs functions with the
+right names. Whoever writes `equals` also writes `hashCode`, or the objects cannot be keys of a map:
+
+```xoco
+class Card(String name, int value) : Comparable {
+    override function equals(other: Card): Bool = value == other.value
+    override function hashCode(): Int = value          // or 31 * name.hashCode() + value
+    override function compareTo(other: Card): Int = value - other.value
+    override function toString(): String = "[$name]"
+}
+
+class Hand(cards: List<Card>) {
+    function iterator(): List<Card> = cards.sorted()
+}
+
+function main() {
+    val hand = Hand([Card("king", 13), Card("two", 2)])
+    for (c in hand) print("$c ")
+    println(Card("king", 13) == Card("roi", 13))
+}
+```
+```text
+[two] [king] true
+```
+
+`iterator` gives a list, or anything else that `for` can go through. An object with `hasNext()` and
+`mutate function next()` works too, as in Java. `plus`, `minus`, `times`, `div`, `rem`, `unaryMinus` and `not` are for
+the signs, `get` and `set` for `[ ]`.
+
+### For every type
+
+A class or function can work with any type. The name in `<...>` stands for the type, and Xoco works out
+which one it is. `T: Comparable` asks for a type that has an order:
+
+```xoco
+class Box<T>(var item: T) {
+    function look(): T = item.clone()
+    mutate function swap(own other: T) { item = other }
+}
+
+function <T> twice(item: T): List<T> = [item.clone(), item.clone()]
+
+function <T: Comparable> largest(items: List<T>): T? {
+    var best = items.first()
+    for (x in items) {
+        if (best == null || x > best) best = x.clone()
+    }
+    return best
+}
+
+function main() {
+    var box = Box("apple")
+    box.swap("pear")
+    println(box.look())
+    println(twice(7), twice("ha"))
+    println(largest([3, 9, 4]), largest(["fig", "pear"]))
+}
+```
+```text
+pear
+[7, 7] ["ha", "ha"]
+9 pear
+```
+
+`clone()` is needed because `look` only lends the item out: the box still owns it (chapter 9).
+
 ### Handy extras
 
 ```xoco
 interface Shape {
-    fun area(): Float
-    static fun square(side: Float): Shape = object : Shape {    // no name needed
-        override fun area(): Float = side * side
+    function area(): Float
+    static function square(side: Float): Shape = object : Shape {    // no name needed
+        override function area(): Float = side * side
     }
 }
 
@@ -499,20 +864,20 @@ class House(val name: String) {
     val sign: String by lazy { "* $name *" }        // worked out when first asked for
 
     inner class Room(val size: Int) {               // knows its house
-        fun about(): String = "$size m2 in $name"
+        function about(): String = "$size m2 in $name"
     }
 }
 
 class Loud(val inner: Shape) : Shape by inner {      // does what `inner` does, and more
-    fun shout() { println("${area()}!") }
+    function shout() { println("${area()}!") }
 }
 
-fun twice(own f: (Int) -> Int): (Int) -> Int = { x -> f(f(x)) }
+function twice(own f: (Int) -> Int): (Int) -> Int = { x -> f(f(x)) }
 
 @twice                                              // hands the function to `twice`
-fun addTen(n: Int): Int = n + 10
+function addTen(n: Int): Int = n + 10
 
-fun main() {
+function main() {
     val villa = House("Villa")
     println(villa.sign)
     println(villa.Room(12).about())
@@ -539,14 +904,14 @@ collector, and why whole families of bugs cannot happen.
 let them change it, or give it away.
 
 ```xoco
-fun look(toys: List<String>) { println("I see ${toys.size}") }
-fun paint(mut toys: List<String>) { toys.add("red paint") }
-fun keep(own toys: List<String>) { println("mine now: $toys") }
+function look(toys: List<String>) { println("I see ${toys.size}") }
+function paint(mutate toys: List<String>) { toys.add("red paint") }
+function keep(own toys: List<String>) { println("mine now: $toys") }
 
-fun main() {
+function main() {
     var toys = ["car"]
     look(toys)           // they look, you keep it
-    paint(mut toys)      // they change it, you keep it
+    paint(mutate toys)      // they change it, you keep it
     keep(own toys)       // it is theirs now
 }
 ```
@@ -558,7 +923,7 @@ mine now: ["car", "red paint"]
 After `keep(own toys)`, using `toys` is a mistake, and Xoco finds it before the program runs:
 
 ```xoco-error use-after-move
-fun main() {
+function main() {
     val toys = ["car"]
     val hers = toys      // given away
     println(toys)        // it is gone!
@@ -574,7 +939,7 @@ think about them.
 Two more things worth knowing:
 
 - You cannot change a list while you are looping over it. To change its items, write
-  `for (mut x in list)`.
+  `for (mutate x in list)`.
 - To take a value out of a field that may be `null`, write `field.take()`. It leaves `null` behind.
 
 ## 10. When things go wrong
@@ -582,14 +947,14 @@ Two more things worth knowing:
 A function that can fail says so with `throws`. Whoever calls it has to decide what to do.
 
 ```xoco
-fun half(n: Int): Int throws String {
+function half(n: Int): Int throws String {
     if (n % 2 != 0) throw "$n is odd"
     return n / 2
 }
 
-fun quarter(n: Int): Int throws String = try half(try half(n))   // pass the problem on
+function quarter(n: Int): Int throws String = try half(try half(n))   // pass the problem on
 
-fun main() {
+function main() {
     println(try { quarter(12) } catch (e) { 0 })
     try {
         println(quarter(6))
@@ -611,19 +976,19 @@ class Missing(name: String)
 class Broken(line: Int)
 
 class Book(name: String) {
-    fun close() { println("closing $name") }
+    function close() { println("closing $name") }
 }
 
-fun read(n: Int): Int throws Missing {
+function read(n: Int): Int throws Missing {
     if (n == 0) throw Missing("page")
     return n
 }
-fun check(n: Int): Int throws Broken {
+function check(n: Int): Int throws Broken {
     if (n > 5) throw Broken(n)
     return n
 }
 
-fun main() {
+function main() {
     for (n in [1, 0, 9]) {
         try (val book = Book("book $n")) {
             println(check(read(n)))
@@ -649,18 +1014,42 @@ broken at 9
 next
 ```
 
-A function that can fail in two ways names both: `fun load(): Int throws Missing, Broken`. Whoever
-calls it catches them one by one, as above, or with one `catch (e)`.
+A function that can fail in two ways names both: `function load(): Int throws Missing, Broken`. Whoever
+calls it catches them one by one, as above, or with one `catch (e)`. `catch (e: Missing | Broken)` takes
+care of some of them together.
+
+An object can refuse to be made. Then `init` says what it throws:
+
+```xoco
+class Age(int years) {
+    init throws String {
+        if (years < 0) throw "nobody is $years years old"
+    }
+}
+
+function main() {
+    try {
+        println(Age(30).years)
+        println(Age(-3).years)
+    } catch (e) {
+        println(e)
+    }
+}
+```
+```text
+30
+nobody is -3 years old
+```
 
 ## 11. Do several things at once
 
 ```xoco
-fun slow(n: Int): Int {
+function slow(n: Int): Int {
     sleep(20)
     return n * 10
 }
 
-fun main() {
+function main() {
     val tasks = [spawn { slow(n) } for n in 1..3]
     println(tasks.map { it.wait() })
 
@@ -679,15 +1068,33 @@ fun main() {
 time, so tasks cannot trip over each other. A `Channel<T>` passes values from task to task with
 `send`, `receive` and `close`.
 
+Here one task cooks and the other eats. `close` says that nothing more will come, and ends the loop:
+
+```xoco
+function main() {
+    val line = Channel<String>()
+    val cook = spawn {
+        for (dish in ["soup", "cake"]) line.send(dish)
+        line.close()
+    }
+    for (dish in line) println("eating $dish")
+    cook.wait()
+}
+```
+```text
+eating soup
+eating cake
+```
+
 If you like, `async` writes the `spawn` for you, and `await` the `wait()`:
 
 ```xoco
-async fun slow(n: Int): Int {
+async function slow(n: Int): Int {
     sleep(20)
     return n * 10
 }
 
-fun main() {
+function main() {
     val a = slow(1)         // both are at work now
     val b = slow(2)
     println(await a + await b)
@@ -703,7 +1110,7 @@ A function with `yield` hands out one value and goes on when somebody wants the 
 have no end:
 
 ```xoco
-fun doubles(): Channel<Int> {
+function doubles(): Channel<Int> {
     var n = 1
     while (true) {
         yield n
@@ -711,7 +1118,7 @@ fun doubles(): Channel<Int> {
     }
 }
 
-fun main() {
+function main() {
     for (n in doubles()) {
         if (n > 20) break
         println(n)
@@ -732,6 +1139,30 @@ fun main() {
 `import tools.text` looks for `tools/text.xoco`. If two files use the same name, say which one you
 mean: `shapes.area(...)`.
 
+### What comes with Xoco
+
+Two files are always there: `collections` (chapter 6) and `time`, for days and clocks:
+
+```xoco
+import time
+
+function main() {
+    val d = Date(2026, 12, 24)
+    println(d.weekday(), d.plusDays(8), d.format("dd.MM.yyyy"))
+    println(d.daysUntil(Date(2027, 1, 1)))
+    println(Date.parse("2026-02-30"))
+    println(DateTime(d, 23, 30).plusMinutes(45))
+}
+```
+```text
+Thursday 2027-01-01 24.12.2026
+8
+null
+2026-12-25 00:15:00
+```
+
+`Date.today()` and `DateTime.now()` ask the clock of the computer.
+
 ### Libraries
 
 Other people have solved many problems already. `xoco add regex` gets a library that finds patterns
@@ -740,7 +1171,7 @@ in text. It is made in Rust, but you use it with plain Xoco:
 ```
 import regex
 
-fun main() {
+function main() {
     val numbers = try { Regex("[0-9]+") } catch (e) { panic(e) }
     for (m in numbers.findIter("3 cats and 12 dogs")) println(m.asStr)
 }
@@ -755,7 +1186,7 @@ A `test` block says what has to be true. It stands in any file, next to the code
 its own:
 
 ```xoco
-fun half(n: Int): Int = n / 2
+function half(n: Int): Int = n / 2
 
 test "half of ten" {
     assert(half(10) == 5)
@@ -765,7 +1196,7 @@ test "half of nothing" {
     assert(half(0) == 0, "nothing stays nothing")
 }
 
-fun main() {
+function main() {
     println("The tests do not run here. ${half(8)}")
 }
 ```
@@ -785,6 +1216,7 @@ In the IDE there is a green arrow next to every test.
 | Ask a question | `ask("Name? ")` |
 | Text to number | `"42".toInt()` (gives `Int?`) |
 | Number to text | `n.toString()`, or `"$n"` |
+| Other ways to write numbers | `255.toString(16)` is `"ff"`, `"ff".toInt(16)` is 255 |
 | Random number | `random(1..6)` |
 | Round to 2 decimals | `x.format(2)` |
 | Split and join | `text.split(",")`, `list.joinToString(", ")` |
@@ -795,6 +1227,51 @@ In the IDE there is a green arrow next to every test.
 | Two lists side by side | `names.zip(ages)` |
 | Command line arguments | `args()` |
 | Stop with a message | `panic("why")` |
+
+`typealias Grid = List<List<Int>>` gives a type a second name. `infix function Int.plus2(o: Int): Int = ...` makes a
+function that stands between two values: `3 plus2 4`.
+
+### Functions that are always there
+
+`?` means that you may get `null`. Those that end in *-ed*, such as `sorted`, give a new list; `sort` changes
+the list itself.
+
+| For | Functions |
+|---|---|
+| Any list | `size`, `isEmpty()`, `isNotEmpty()`, `contains(x)` or `x in list`, `indexOf(x)`?, `first()`?, `last()`?, `get(i)`?, `random()`? |
+| Changing a list | `add(x)`, `addAll(list)`, `insert(0, x)`, `remove(x)`, `removeAt(0)`, `removeFirst()`?, `removeLast()`?, `removeIf { }`, `clear()`, `swap(0, 1)` |
+| Order | `sort()`, `sortBy { }`, `reverse()`, `shuffle()`; as a new list `sorted()`, `sortedDescending()`, `sortedBy { }`, `sortedByDescending { }`, `reversed()`, `shuffled()` |
+| Choosing | `filter { }`, `find { }`?, `take(2)`, `drop(2)`, `takeWhile { }`, `distinct()`, `partition { }` |
+| Asking | `any { }`, `all { }`, `none { }`, `count { }`, `max()`?, `min()`?, `maxBy { }`?, `minBy { }`? |
+| Turning into something else | `map { }`, `mapIndexed { i, x -> }`, `mapNotNull { }`, `flatMap { }`, `flatten()`, `zip(list)`, `chunked(2)`, `windowed(2)`, `joinToString(", ")`, `toSet()` |
+| Into one value | `sum()`, `average()`, `sumOf { }`, `fold(0) { total, x -> }`, `reduce { a, b -> }`? |
+| Into a map | `groupBy { }`, `associateWith { }`, `associateBy { }`, `toMap()` for pairs |
+| Sets | `add(x)`, `remove(x)`, `x in set`, `union(set)`, `intersect(set)`, `minus(set)`, `toList()` |
+| Maps | `map[key]`?, `key in map`, `remove(key)`?, `keys`, `values`, `getOrPut(key) { }`, `mapValues { key, value -> }`, `toList()` |
+| Text | `size`, `uppercase()`, `lowercase()`, `trim()`, `contains("a")`, `startsWith("a")`, `endsWith("a")`, `indexOf("a")`?, `replace("a", "b")`, `split(",")`, `words()`, `lines()`, `chars()`, `take(2)`, `drop(2)`, `repeat(3)`, `reversed()`, `padStart(3)`, `padEnd(3)`, `toInt()`?, `toFloat()`? |
+| Letters | `isDigit()`, `isLetter()`, `isUppercase()`, `uppercase()`, `digit()`?, `code` |
+| Int | `abs()`, `pow(2)`, `isEven()`, `isOdd()`, `toFloat()`, `toChar()`, `coerceIn(0, 100)` |
+| Float | `abs()`, `pow(2.0)`, `sqrt()`, `round()`, `floor()`, `ceil()`, `roundToInt()`, `toInt()`, `format(2)`, `Float.PI` |
+
+`7 / 2` is `3`, because both are whole numbers. `7 / 2.0` is `3.5`.
+
+### When Xoco says no
+
+These come up most, and all have a short answer:
+
+| What you wrote | Why not | Write |
+|---|---|---|
+| `val list = [1]`, then `list.add(2)` | `val` never changes | `var list = [1]` |
+| `function grow() { age += 1 }` in a class | it changes the object | `mutate function grow() { age += 1 }` |
+| `class Dog(age: Int)`, then `age += 1` | what is in the parentheses stays the same | `class Dog(var age: Int)` |
+| `list.first() + 1`, `ages["Ann"] + 1` | it might be `null` | `(list.first() ?: 0) + 1` |
+| `paint(toys)` for `function paint(mutate toys: ...)` | whoever reads it should see that `toys` changes | `paint(mutate toys)` |
+| using `toys` after `keep(own toys)` | it was given away | `keep(toys.clone())` |
+| `half(3)` for a function with `throws` | somebody has to deal with the problem | `try { half(3) } catch (e) { 0 }` |
+| `"42".toInt()` where an `Int` is needed | the text might not be a number | `"42".toInt() ?: 0` |
+| `list.map { half(it) }` when `half` can fail | inside `{ ... }` nobody deals with the problem | `list.map { try { half(it) } catch (e) { 0 } }` |
+| `val all: List<Any> = [Cat(), Dog()]` | there is no `Any` | `val all: List<Animal> = [Cat(), Dog()]` |
+| `function half(n: Int): Int` with a `throw` in it | the first line must say so | `function half(n: Int): Int throws String` |
 
 Bigger programs are in the [examples](../examples/) folder. The exact rules are in
 [DESIGN.md](DESIGN.md).

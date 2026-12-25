@@ -26,18 +26,18 @@ nothing to annotate except intent:
 | You write | Meaning | Rust equivalent |
 |---|---|---|
 | `xs: List<Int>` | read it (default) | `&Vec<i64>` |
-| `mut xs: List<Int>` | change the caller's value | `&mut Vec<i64>` |
+| `mutate xs: List<Int>` | change the caller's value | `&mut Vec<i64>` |
 | `own xs: List<Int>` | take it for good | `Vec<i64>` |
 
-The caller repeats `mut` or `own`, so every mutation and hand-over is visible at the call:
+The caller repeats `mutate` or `own`, so every mutation and hand-over is visible at the call:
 
 ```
-sortInPlace(mut scores)
+sortInPlace(mutate scores)
 archive(own scores)
 println(scores)        // error[use-after-move]
 ```
 
-The same three words work in `for (mut x in xs)`, `when (own shape)`, `mut fun`, `own fun`.
+The same three words work in `for (mutate x in xs)`, `when (own shape)`, `mutate function`, `own function`.
 
 ### Copying and moving
 
@@ -52,7 +52,7 @@ In short: *immutable things copy, mutable things move.* `x.clone()` is the expli
 
 1. A moved value cannot be used until it is reassigned.
 2. While something is being read (looped over, matched on), it cannot be changed.
-3. One call cannot receive the same value as `mut` and also in any other way.
+3. One call cannot receive the same value as `mutate` and also in any other way.
 4. Fields are tracked one by one: giving away `pair.a` leaves `pair.b` usable, and a field can be
    filled in again. `field.take()` moves a value out of a nullable place and leaves `null`.
 5. `val` is deep: neither the variable nor anything inside it can change.
@@ -70,7 +70,7 @@ value to a child class or to an interface.
 ## 3. Errors are part of the signature
 
 ```
-fun parseAge(s: String): Int throws AgeError { ... throw AgeError.Negative(n) }
+function parseAge(s: String): Int throws AgeError { ... throw AgeError.Negative(n) }
 
 val age = try parseAge(s)                       // pass the error up
 val age = try { parseAge(s) } catch (e) { 0 }   // handle it here
@@ -93,17 +93,24 @@ nullable `T?`, classes, enums with data, interfaces.
 
 - `[...]` makes a `List`, or a `Set` where a `Set` is expected.
 - Interfaces can be generic, and can be used as types (`List<Shape>`) or as bounds.
-- Generics: `fun <T: Comparable> biggest(xs: List<T>): T?`. Bounds are interfaces,
+- Generics: `function <T: Comparable> biggest(xs: List<T>): T?`. Bounds are interfaces,
   `Comparable` or `Hashable`.
 - Classes that define `plus`, `minus`, `times`, `div` or `rem` get the matching operator.
 - Local types are inferred, including from later use (`var xs = []` then `xs.add(1)`).
-- No implicit conversions between numbers, except that an `Int` literal can be a `Float`.
+- An `Int` can go where a `Float` is expected, as in Java. Nothing else is converted by itself; `x as int`
+  and `toInt()` cut off what is behind the point.
+- `equals`, `hashCode`, `compareTo`, `iterator` (or `hasNext` and `next`), `get`, `set`, `unaryMinus` and `not`
+  are found by their names too. A class with its own `equals` needs its own `hashCode` to be a key.
+- `x as T` stops the program if `x` is something else, and `x as? T` gives `null`.
+- A `List<Dog>` can be given where a `List<Animal>` is expected. It is handed over for good or copied, so
+  nobody can put a `Cat` among somebody else's dogs. Java's arrays only find that out while running.
 
 ### Types in front
 
 `int size()`, `String name = "Ann"`, `(List<int> xs)` and `catch (String e)` mean the same as
-`fun size(): Int`, `var name: String = "Ann"`, `(xs: List<Int>)` and `catch (e: String)`. A value
-made this way can change unless it is `final`, as in Java. `void`, `boolean`, `int`, `long`, `double`,
+`function size(): Int`, `var name: String = "Ann"`, `(xs: List<Int>)` and `catch (e: String)`. A value
+made this way can change unless it is `final`, as in Java. What stands in the parentheses of a class
+is the exception: it stays the same, as in a Java `record`, unless `var` is in front (`var int age`). `void`, `boolean`, `int`, `long`, `double`,
 `float` and `char` are other names for `Unit`, `Bool`, `Int`, `Int`, `Float`, `Float` and `Char`, so
 an `int` has 64 bits here. `public` is allowed and changes nothing. Extension functions, `for (x in xs)`
 and properties with `get()` are only written the other way.
@@ -119,7 +126,10 @@ and properties with `get()` are only written the other way.
 - `sealed` classes and interfaces have all their children in the same file, which makes `when`
   over them exhaustive.
 - Constructors: the main one is the list after the name; `init` blocks and starting values run in
-  the order they are written. Others are `constructor(...) : this(...)`, with a body if you like. Either can be `private`.
+  the order they are written. `init throws E` makes creating the object something that can fail.
+- A field without a value has to get one in `init`, on every way. `late var` is checked while running
+  instead. A local name without a value follows the same rule, and a `val` gets its value once.
+- Other constructors are `constructor(...) : this(...)`, with a body if you like. Either can be `private`.
 - Functions, methods and constructors can be overloaded. The version that fits the argument types
   most exactly is chosen, and a tie is an error.
 - `static` values are constants shared by all. `object` is a class with one value. Neither can
@@ -145,7 +155,7 @@ picks by type, and a `try` has to deal with every kind or pass it on.
 
 ### Decorators
 
-`@timed fun f()` means `val f = timed(f)`, as in Python. The name behind `@` is a function that takes
+`@timed function f()` means `val f = timed(f)`, as in Python. The name behind `@` is a function that takes
 a function and gives one of the same shape. `@Override` and `@Deprecated("...")` are built in.
 
 ## 5. Lambdas
@@ -163,7 +173,7 @@ copies or takes ownership of what it uses.
   `.get()` copies it out, `.set(x)` replaces it. It is freed when the last owner is gone.
 - `Channel<T>` has `send`, `receive` (gives `null` once closed and empty) and `close`. `Channel<T>(5)`
   makes the sender wait when five values lie ready. `for` goes over what arrives.
-- `async fun` starts a task when it is called, and `await t` is `t.wait()`. Tasks are threads: this is
+- `async function` starts a task when it is called, and `await t` is `t.wait()`. Tasks are threads: this is
   about easy reading, not about ten thousand of them.
 - A function with `yield` gives a `Channel`. Its body runs in a task that is one value ahead at most,
   and that ends when nobody asks any more.
@@ -174,7 +184,7 @@ Deadlocks and reference cycles between `Shared` values are still possible, as th
 ## 7. Files and libraries
 
 `import a.b` loads `a/b.xoco`, next to the importing file or next to the main program, or a library
-from the folder `libraries`. Libraries can be made of Rust, C, C++ or Xoco: see [LIBRARIES.md](LIBRARIES.md). Names are
+from the folder `libraries`. `collections` and `time` come with Xoco, unless a file of yours has that name. Libraries can be made of Rust, C, C++ or Xoco: see [LIBRARIES.md](LIBRARIES.md). Names are
 looked up per file. `private` hides a name from other files, and `b.name` says which one is meant.
 
 ## 8. Compiler pipeline
@@ -195,6 +205,26 @@ replace `codegen.rs` later without changing the language.
 
 Built programs are cached in the user's cache folder for two weeks, so running an unchanged
 program again starts at once.
+
+### How fast it is
+
+Xoco is compiled ahead of time to a native program, not while it runs. Everything is checked before the
+program starts; only what nobody can know before, such as an index or an overflow, is checked while it
+runs, and stops the program with the line where it happened.
+
+Time compared with the same program in C (MSVC `/O2`, one Windows PC, best of three; less is faster):
+
+| Program | Xoco / C |
+|---|---|
+| Fibonacci by calling itself | 1.0 |
+| Prime sieve | 1.0 |
+| Planets (numbers with a point) | 0.7 |
+| Sorting (C uses `qsort`) | 0.3 |
+| Building and dropping trees | 1.2 |
+| Multiplying matrices | 1.6 |
+
+These are six small programs and not a law. Loops over lists hold the list still, so that most checks
+of an index are made once and not in every round.
 
 ## 9. Not included
 

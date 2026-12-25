@@ -150,6 +150,23 @@ fn tests_run_and_fail() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A file of tests needs no `main`, but its mistakes are still found.
+#[test]
+fn tests_can_be_checked() {
+    let path = std::env::temp_dir().join(format!("xoco-only-tests-{}.xoco", std::process::id()));
+    let half = "fun half(x: Int): Int = x / 2\n";
+    let good = format!("{half}test \"half of ten\" {{ assert(half(10) == 5) }}\n");
+    let wrong = format!("{half}test \"half of ten\" {{ assert(half(\"ten\") == 5) }}\n");
+    let odd = format!("{good}fun main(n: Int) {{ println(n) }}\n");
+    for (text, fine, says) in [(good.as_str(), true, "No mistakes found."), (&wrong, false, "error[type-mismatch]"), (&odd, false, "error[main]"), (half, false, "there is no `main` function")] {
+        std::fs::write(&path, text).unwrap();
+        let o = xoco("check", &path);
+        let out = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success() == fine && out.contains(says), "{text}\n{out}");
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
 /// Tidying twice is the same as tidying once, and never changes a program.
 #[test]
 fn formatting_is_stable() {

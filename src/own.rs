@@ -29,6 +29,8 @@ struct Borrow {
 struct State {
     /// What was given away: a variable, or just some field of it.
     moved: HashMap<(LocalId, Vec<usize>), Span>,
+    /// Which `val a: Int` may have got its value.
+    given: HashSet<LocalId>,
     dead: bool,
 }
 
@@ -38,6 +40,7 @@ impl State {
             *self = o;
         } else if !o.dead {
             self.moved.extend(o.moved);
+            self.given.extend(o.given);
         }
     }
 }
@@ -60,6 +63,10 @@ struct Owner<'a> {
     watch: bool,
     seen: Seen,
     changed: Vec<LocalId>,
+    /// Variables without a value at first.
+    later: HashSet<LocalId>,
+    /// Inside the `init` of this class.
+    begins: Option<AdtId>,
 }
 
 /// Stored values to copy, because a branch or `?:` that only gets looked at picks them.
@@ -101,6 +108,8 @@ pub fn checked(p: &Program, watch: bool) -> (Vec<Diag>, HashSet<LocalId>, Copied
         watch,
         seen: Seen::default(),
         changed: vec![],
+        later: HashSet::new(),
+        begins: None,
     };
     for a in &p.adts {
         o.st = State::default();
@@ -128,6 +137,10 @@ pub fn checked(p: &Program, watch: bool) -> (Vec<Diag>, HashSet<LocalId>, Copied
         if let Some(b) = &f.body {
             o.all_come(b);
             o.st = State::default();
+            o.begins = match f.owner {
+                crate::hir::Owner::Adt(a) if f.name == "$init" || f.name == "$begin" => Some(a),
+                _ => None,
+            };
             o.noted(b, |o| if f.ret == Some(Ty::Unit) && b.is_place() { o.read(b) } else { o.value(b) })
         }
     }
@@ -227,7 +240,11 @@ impl Owner<'_> {
         let gone = gone.min_by_key(|(k, at)| (k.1.len(), at.lo)).map(|(k, at)| (k.1.len() > p.steps.len(), *at));
         if let (Some((part, at)), false) = (gone, self.st.dead) {
             let n = if part { format!("a part of {}", self.name(id)) } else { self.name(id) };
-            let d = if at == span {
+            let d = if self.later.contains(&id) && at == self.p.locals[id].span {
+                Diag::error("no-value", span, format!("{} might not have a value here yet", self.name(id)))
+                    .note(at, "declared without a value")
+                    .help("give it one on every way that leads here")
+            } else if at == span {
                 Diag::error("use-after-move", span, format!("{n} is given away in the first round of this loop, so it is gone in the next"))
                     .label("given away here, every round")
                     .help("give away a copy instead: add `.clone()`")
@@ -402,16 +419,17 @@ impl Owner<'_> {
             HK::Field(b, a, i) => {
                 self.change(b);
                 let f = &self.p.adts[*a].variants[0].fields[*i];
-                if !f.mutable {
+                let first = f.late && self.begins == Some(f.from) && matches!(b.kind, HK::Var { .. });
+                if !f.mutable && !first {
                     if f.name == "$outer" {
                         let d = Diag::error("not-changeable", e.span, "an inner object keeps a copy of the object around it, so changing that would do nothing")
                             .help("keep what both of them change in a `Shared`: `val count = Shared(0)`, and then `count.update { it + 1 }`");
                         self.err(d);
                         return;
                     }
-                    let d = Diag::error("not-changeable", e.span, format!("`{}` is a `val`, so it can never change", f.name))
+                    let d = Diag::error("not-changeable", e.span, format!("`{}` never changes", f.name))
                         .note(f.span, "declared here")
-                        .help(format!("declare it as `var {}`", f.name));
+                        .help("write `var` in front of it there, without `val` or `final`");
                     self.err(d);
                 }
             }
@@ -451,13 +469,13 @@ impl Owner<'_> {
         let ty = self.p.show(&l.ty);
         let d = Diag::error("not-changeable", span, format!("{n} cannot be changed here"));
         let d = match l.kind {
-            LocalKind::Let => d.note(l.span, "declared with `val`, which means it never changes").help(format!("declare it with `var {}`", l.name)),
+            LocalKind::Let => d.note(l.span, "declared with `val` or `final`, which means it never changes").help(format!("declare it with `var {}`, or without `final`", l.name)),
             LocalKind::This => Diag::error("not-changeable", span, "this function changes its object, but does not say so")
                 .note(l.span, "this function only promises to read")
-                .help("mark it with `mut`: `mut fun ...`, or `mut void ...` if the type is in front"),
-            LocalKind::Param => d.note(l.span, "the function only borrows this to read it").help(format!("ask to change the caller's value with `mut {}: {ty}`", l.name)),
-            LocalKind::Loop => d.help(format!("write `for (mut {} in ...)` to change the items", l.name)),
-            LocalKind::Pattern => d.help("write `when (mut ...)` to change the parts"),
+                .help("mark it with `mutate`: `mutate function ...`, or `mutate void ...` if the type is in front"),
+            LocalKind::Param => d.note(l.span, "the function only borrows this to read it").help(format!("ask to change the caller's value with `mutate {}: {ty}`", l.name)),
+            LocalKind::Loop => d.help(format!("write `for (mutate {} in ...)` to change the items", l.name)),
+            LocalKind::Pattern => d.help("write `when (mutate ...)` to change the parts"),
             LocalKind::LambdaParam => d.help("lambda parameters are read-only"),
         };
         self.err(d);
@@ -568,7 +586,7 @@ impl Owner<'_> {
                     self.mutate(&a.e);
                     if let (Ty::Iface(..), HK::Var { id, .. }, AMode::FullMut) = (&a.e.ty, &a.e.kind, a.mode) {
                         if self.p.repr(*id) == Repr::Mut {
-                            let d = Diag::error("borrowed", a.e.span, "a borrowed interface value cannot be passed to a generic `mut` parameter");
+                            let d = Diag::error("borrowed", a.e.span, "a borrowed interface value cannot be passed to a generic `mutate` parameter");
                             self.err(d);
                         }
                     }
@@ -742,6 +760,7 @@ impl Owner<'_> {
                 let ok = std::mem::replace(&mut self.st, before);
                 let lost = self.log[mark..].to_vec();
                 self.st.moved.extend(lost);
+                self.st.given.extend(ok.given.iter().copied());
                 let failed = std::mem::replace(&mut self.st, ok);
                 for c in catches {
                     let done = std::mem::replace(&mut self.st, failed.clone());
@@ -780,6 +799,11 @@ impl Owner<'_> {
 
     fn stmt_of(&mut self, s: &HStmt) {
         match s {
+            HStmt::Let(id, e) if matches!(e.kind, HK::Later) => {
+                self.later.insert(*id);
+                self.st.given.remove(id);
+                self.st.moved.insert((*id, vec![]), self.p.locals[*id].span);
+            }
             HStmt::Let(id, e) => {
                 self.value(e);
                 self.fresh(&[*id]);
@@ -794,7 +818,16 @@ impl Owner<'_> {
             HStmt::Assign { target, op, value, span } => {
                 self.value(value);
                 if let (HK::Var { id, .. }, None) = (&target.kind, op) {
-                    self.may_change(*id, target.span);
+                    let first = self.later.contains(id) && !self.p.locals[*id].mutable && !self.captured.last().is_some_and(|c| c.contains(id));
+                    if !first {
+                        self.may_change(*id, target.span);
+                    } else if !self.st.given.insert(*id) && !self.st.dead {
+                        let n = &self.p.locals[*id];
+                        let d = Diag::error("not-changeable", target.span, format!("`{}` may already have a value here", n.name))
+                            .note(n.span, "declared with `val`, which means it never changes")
+                            .help(format!("declare it with `var {}`, if it gets several values", n.name));
+                        self.err(d);
+                    }
                     self.conflict(&Path { root: *id, steps: vec![] }, true, *span);
                     self.forget(*id);
                     let family = matches!(target.ty, Ty::Adt(a, _) if self.p.extended(a));

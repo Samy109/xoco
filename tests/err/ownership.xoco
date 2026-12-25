@@ -1,41 +1,41 @@
 //# use-after-move
-fun eat(own xs: List<Int>) { println(xs.size) }
-fun main() {
+function eat(own xs: List<Int>) { println(xs.size) }
+function main() {
     val xs = [1]
     eat(own xs)
     println(xs)
 }
 //# use-after-move
-fun main() {
+function main() {
     val xs = [1]
     val ys = xs
     println(xs)
     println(ys)
 }
 //# use-after-move
-fun eat(own xs: List<Int>) { println(xs.size) }
-fun main() {
+function eat(own xs: List<Int>) { println(xs.size) }
+function main() {
     val xs = [1]
     for (_i in 1..2) eat(own xs)
 }
 //# use-after-move
-fun eat(own xs: List<Int>) { println(xs.size) }
-fun main() {
+function eat(own xs: List<Int>) { println(xs.size) }
+function main() {
     val xs = [1]
     if (xs.size > 3) eat(own xs)
     println(xs)
 }
 //# fine
-fun eat(own xs: List<Int>) { println(xs.size) }
-fun main() {
+function eat(own xs: List<Int>) { println(xs.size) }
+function main() {
     for (i in 1..2) {
         val xs = [i]
         eat(own xs)
     }
 }
 //# fine
-fun eat(own xs: List<Int>) { println(xs.size) }
-fun main() {
+function eat(own xs: List<Int>) { println(xs.size) }
+function main() {
     var xs = [1]
     for (i in 1..2) {
         eat(own xs)
@@ -44,68 +44,68 @@ fun main() {
     println(xs)
 }
 //# needs-own
-fun eat(own xs: List<Int>) { println(xs.size) }
-fun main() {
+function eat(own xs: List<Int>) { println(xs.size) }
+function main() {
     val xs = [1]
     eat(xs)
 }
-//# needs-mut
-fun grow(mut xs: List<Int>) { xs.add(1) }
-fun main() {
+//# needs-mutate
+function grow(mutate xs: List<Int>) { xs.add(1) }
+function main() {
     var xs = [1]
     grow(xs)
     println(xs)
 }
 //# needless-mode
-fun show(xs: List<Int>) { println(xs) }
-fun main() {
+function show(xs: List<Int>) { println(xs) }
+function main() {
     var xs = [1]
     xs.add(2)
-    show(mut xs)
+    show(mutate xs)
 }
 //# not-changeable
-fun main() {
+function main() {
     val xs = [1]
     xs.add(2)
     println(xs)
 }
 //# not-changeable
-fun grow(xs: List<Int>) { xs.add(1) }
-fun main() { grow([1]) }
+function grow(xs: List<Int>) { xs.add(1) }
+function main() { grow([1]) }
 //# not-changeable
-class Dog(var age: Int) { fun birthday() { age += 1 } }
-fun main() { Dog(1).birthday() }
+class Dog(var age: Int) { function birthday() { age += 1 } }
+function main() { Dog(1).birthday() }
 //# not-changeable
 class Dog(age: Int)
-fun main() {
+function main() {
     var d = Dog(1)
     d.age = 2
     println(d.age)
 }
 //# in-use
-fun main() {
+function main() {
     var xs = [1]
     for (x in xs) xs.add(x)
 }
 //# in-use
-fun both(mut a: List<Int>, b: List<Int>) { a.addAll(b) }
-fun main() {
+function both(mutate a: List<Int>, b: List<Int>) { a.addAll(b) }
+function main() {
     var xs = [1]
-    both(mut xs, xs)
+    both(mutate xs, xs)
 }
 //# borrowed
 class Box(items: List<Int>)
-fun open(b: Box): List<Int> = b.items
-fun main() { println(open(Box([1]))) }
+function open(b: Box): List<Int> = b.items
+function main() { println(open(Box([1]))) }
 //# use-after-move
-fun main() {
+function main() {
     val xs = [1]
     val t = spawn { xs.sum() }
     println(xs)
     println(t.wait())
 }
 //# not-changeable
-fun main() {
+function main() {
     var n = 0
     val t = spawn { n += 1 }
     t.wait()
@@ -113,20 +113,20 @@ fun main() {
 }
 //# infinite-type
 data class Node(next: Node)
-fun main() { println(1) }
+function main() { println(1) }
 //# borrowed ~ head.take()
 class Node(value: Int, var next: Node?)
 class Stack {
     var head: Node? = null
-    mut fun push(v: Int) {
+    mutate function push(v: Int) {
         val old = head
         head = Node(v, old)
     }
 }
-fun main() { println(Stack().head?.value) }
+function main() { println(Stack().head?.value) }
 //# use-after-move ~ a part of
 class Two(var a: List<Int>, var b: List<Int>)
-fun main() {
+function main() {
     val t = Two([1], [2])
     val a = t.a
     val whole = t
@@ -134,7 +134,7 @@ fun main() {
 }
 //# fine
 class Two(var a: List<Int>, var b: List<Int>)
-fun main() {
+function main() {
     var t = Two([1], [2])
     val a = t.a
     val b = t.b
@@ -145,7 +145,7 @@ fun main() {
 }
 //# use-after-move
 class Two(var a: List<Int>, var b: List<Int>)
-fun main() {
+function main() {
     val t = Two([1], [2])
     for (_i in 1..2) {
         val a = t.a

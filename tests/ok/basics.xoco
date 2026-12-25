@@ -1,17 +1,17 @@
 val limit = 10
 
-fun square(x: Int) = x * x
+function square(x: Int) = x * x
 
-fun greet(name: String, greeting: String = "Hello"): String {
+function greet(name: String, greeting: String = "Hello"): String {
     return "$greeting, $name!"
 }
 
-fun describe(n: Int?): String {
+function describe(n: Int?): String {
     if (n == null) return "nothing"
     return "number ${n + 1}"
 }
 
-fun main() {
+function main() {
     println(greet("Ada"))
     println(greet(greeting = "Hi", name = "Bob"))
     var total = 0
@@ -61,4 +61,4 @@ fun main() {
     val nothing: String? = null
     println(nothing.orEmpty() + (xs.map { it.toString() }.first()).orEmpty())
 }
-fun String?.orEmpty(): String = this ?: "empty"
+function String?.orEmpty(): String = this ?: "empty"

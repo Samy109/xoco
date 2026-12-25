@@ -45,7 +45,7 @@ pub fn type_text(t: &ast::Type) -> String {
 fn word(m: Mode) -> &'static str {
     match m {
         Mode::Read => "",
-        Mode::Mut => "mut ",
+        Mode::Mut => "mutate ",
         Mode::Own => "own ",
     }
 }
@@ -308,7 +308,7 @@ impl Front {
         let words = [(d.private, "private "), (d.protected, "protected "), (d.is_static, "static "), (ast.is_some_and(|a| a.is_abstract), "abstract "), (ast.is_some_and(|a| a.is_override), "override ")];
         let words: String = words.iter().filter(|w| w.0).map(|w| w.1).collect();
         let tps = if own.is_empty() { String::new() } else { format!("<{}> ", own.join(", ")) };
-        format!("{words}{}fun {tps}{recv}{name}({}){ret}{throws}", word(d.self_mode), ps.join(", "))
+        format!("{words}{}function {tps}{recv}{name}({}){ret}{throws}", word(d.self_mode), ps.join(", "))
     }
     pub fn param(&self, x: &ParamDef) -> String {
         let t = match &x.ty {
@@ -373,7 +373,7 @@ impl Front {
             Sym::Param(f, i) => p.fns[*f].params.get(*i).map_or(String::new(), |x| self.param(x)),
             Sym::TParam(n) => format!("type parameter {n}"),
             Sym::Basic(n) => format!("type {n}"),
-            Sym::Op(n) => format!("fun {n} {{ ... }}"),
+            Sym::Op(n) => format!("function {n} {{ ... }}"),
         }
     }
     /// The type a constant turned out to have, from a place where it is used.
@@ -1325,7 +1325,7 @@ pub fn place(text: &str, at: usize) -> Place {
 
 /// The call around the cursor: where its name is, and which argument the cursor is in.
 pub fn call_around(text: &str, at: usize) -> Option<(usize, usize, usize)> {
-    let start = text[..at].rfind("\nfun ").map_or(0, |i| i + 1);
+    let start = text[..at].rfind("\nfunction ").max(text[..at].rfind("\nfun ")).map_or(0, |i| i + 1);
     let toks = lexer::lex(&text[start..at], 1).or_else(|d| lexer::lex(&text[start..start + d.span.lo as usize], 1)).ok()?;
     let mut open: Vec<(usize, &'static str, usize)> = vec![];
     for (i, t) in toks.iter().enumerate() {

@@ -24,6 +24,14 @@ fn adt_static(a: &AdtDef, name: &str) -> bool {
     a.statics.iter().any(|s| s.0 == name)
 }
 
+/// `(pet as Dog).name` and `(pet as? Dog)?.name`
+fn cast_at(obj: &ast::Expr, safe: bool) -> Option<(&ast::Expr, &ast::Type)> {
+    match &obj.kind {
+        EK::As(x, t, maybe) if *maybe == safe => Some((x, t)),
+        _ => None,
+    }
+}
+
 impl Cx {
     fn unknown_error(&mut self, span: Span, d: Diag) -> HExpr {
         self.err(d);
@@ -83,6 +91,11 @@ impl Cx {
                 let Owner::Adt(a) = self.fc.owner else { unreachable!() };
                 self.construct(a, 0, targs, args, exp, span, false)
             }
+            // Inside a constructor that can fail: the plain object first
+            EK::Name(n) if n == "$main" => {
+                let Owner::Adt(a) = self.fc.owner else { unreachable!() };
+                self.construct(a, 0, targs, args, exp, span, true)
+            }
             EK::Name(n) => {
                 if self.hole(n) {
                     self.offer_names(None);
@@ -131,7 +144,7 @@ impl Cx {
                 if let Some(h) = self.special(n, targs, args, exp, span) {
                     return h;
                 }
-                // Inside `fun String.shout()`, `uppercase()` means `this.uppercase()`.
+                // Inside `function String.shout()`, `uppercase()` means `this.uppercase()`.
                 if let (Some(this), None) = (self.fc.this, self.decl(n, callee.span)) {
                     let ty = self.p.locals[this].ty.clone();
                     if self.ext(n, &ty, span).is_some() || template(n, &ty).is_some() {
@@ -209,6 +222,19 @@ impl Cx {
                 if matches!(&obj.kind, EK::Name(n) if n == "super") && self.lookup("super").is_none() {
                     return self.super_call(name, targs, args, span);
                 }
+                if let EK::Name(n) = &obj.kind {
+                    if let Some(n) = n.strip_prefix("super<").and_then(|n| n.strip_suffix('>')) {
+                        return self.super_iface(n, obj.span, name, targs, args, span);
+                    }
+                }
+                // `(pet as Dog).bark()` only looks at `pet`.
+                if let Some((x, t)) = cast_at(obj, *safe) {
+                    let mode = match self.ty(t) {
+                        Ty::Adt(a, _) if self.p.adts[a].methods.iter().any(|m| self.p.fns[*m].name == name.s && self.p.fns[*m].self_mode == Mode::Mut) => Mode::Mut,
+                        _ => Mode::Read,
+                    };
+                    return self.cast(x, t, *safe, obj.span, mode, |e, safe| ast::Expr { kind: EK::Call { callee: Box::new(ast::Expr { kind: EK::Field { obj: Box::new(e), name: name.clone(), safe }, span: callee.span }), targs: targs.to_vec(), args: args.to_vec() }, span });
+                }
                 let recv = self.expr(obj, &Exp::Any);
                 if *safe {
                     return self.safe(recv, span, |cx, r| cx.method(r, name, targs, args, &Exp::Any, span));
@@ -257,6 +283,208 @@ impl Cx {
             *direct = true;
         }
         h
+    }
+
+    /// `super<Walker>.move()`: what an interface does by itself, even when the class replaces it.
+    fn super_iface(&mut self, n: &str, at: Span, name: &ast::Name, targs: &[ast::Type], args: &[ast::Arg], span: Span) -> HExpr {
+        let i = match self.decl(n, at) {
+            Some(Decl::Iface(i)) => i,
+            _ => {
+                let d = Diag::error("super", at, format!("`{n}` is not an interface")).help("the parent class is just called `super`");
+                return self.unknown_error(at, d);
+            }
+        };
+        let has = match self.fc.owner {
+            Owner::Adt(a) => self.p.adts[a].ifaces.iter().any(|x| x.0 == i),
+            _ => false,
+        };
+        let (Some(this), true) = (self.fc.this, has) else {
+            let d = Diag::error("super", at, format!("this class does not have the interface `{n}`"));
+            return self.unknown_error(at, d);
+        };
+        let found = self.p.ifaces[i].methods.iter().copied().find(|m| self.p.fns[*m].name == name.s);
+        let Some(m) = found.filter(|m| !matches!(self.p.fns[*m].ast.as_ref().unwrap().body, ast::FnBody::None)) else {
+            let d = Diag::error("unknown-method", name.span, format!("`{n}` does not say how `{}` works, so there is nothing to call", name.s));
+            return self.unknown_error(span, d);
+        };
+        let this = self.var(this, span);
+        self.name_at = Some(name.span);
+        let mut h = self.call_fn(m, Some(this), targs, args, span);
+        if let HK::Call { direct, .. } = &mut h.kind {
+            *direct = true;
+        }
+        h
+    }
+
+    /// `x as Type`: `then` says what happens with the result.
+    pub fn cast(&mut self, x: &ast::Expr, t: &ast::Type, maybe: bool, span: Span, mode: Mode, then: impl FnOnce(ast::Expr, bool) -> ast::Expr) -> HExpr {
+        let want = self.ty(t);
+        let literal = matches!(x.kind, EK::List(_) | EK::Map(_) | EK::Null | EK::Lambda(_));
+        let mut h = self.expr(x, &if literal { Exp::Is(want.clone()) } else { Exp::Any });
+        let have = self.shallow(&h.ty);
+        if matches!(have, Ty::Error) || matches!(want, Ty::Error) {
+            return self.bad(span);
+        }
+        let convert = match (&have, &want) {
+            (Ty::Int, Ty::Float) => Some("toFloat"),
+            (Ty::Float, Ty::Int) => Some("toInt"),
+            (Ty::Char, Ty::Int) => Some("code"),
+            (Ty::Int, Ty::Char) => Some("toChar"),
+            _ => None,
+        };
+        let low = |cx: &mut Self, h: HExpr| {
+            cx.lowered.push(Some(h));
+            ast::Expr { kind: EK::Lowered(cx.lowered.len() - 1), span }
+        };
+        let inner = match &have {
+            Ty::Nullable(t) => self.shallow(t),
+            t => t.clone(),
+        };
+        let down = match (&inner, &want) {
+            (Ty::Adt(a, _), Ty::Adt(b, _)) => a != b && self.p.descends(*b, *a),
+            (Ty::Iface(..), Ty::Adt(..)) => true,
+            (Ty::Iface(i, _), Ty::Iface(j, _)) => i != j && !self.p.iface_all(*i, &[]).iter().any(|x| x.0 == *j),
+            (Ty::Adt(..), Ty::Iface(i, _)) => self.implements(&inner, *i).is_none(),
+            _ => false,
+        };
+        if !down {
+            if let Some(f) = convert {
+                h = self.runtime_call(f, vec![h], want.clone(), span);
+            }
+            let h = self.coerce(h, &want);
+            let ty = h.ty.clone();
+            let sure = !matches!(ty, Ty::Nullable(_) | Ty::Error);
+            // Only looking at something that is certainly there: it stays where it is.
+            if sure && mode != Mode::Own {
+                let e = low(self, h);
+                return self.expr(&then(e, false), &Exp::Any);
+            }
+            let h = if maybe && sure { hx(HK::Wrap(bx(h)), Ty::Nullable(Box::new(ty)), span) } else { h };
+            let e = low(self, h);
+            return self.expr(&then(e, maybe), &Exp::Any);
+        }
+        if let (Ty::Nullable(_), false) = (&have, maybe) {
+            h = hx(HK::NotNull(bx(h)), inner.clone(), span);
+        }
+        let mode = if h.is_place() { mode } else { Mode::Own };
+        let ex = |kind| ast::Expr { kind, span };
+        let name = ast::Name { s: "$cast".into(), span };
+        let hit = then(ex(EK::Name(name.s.clone())), false);
+        let other = if maybe {
+            ex(EK::Null)
+        } else {
+            let text = ex(EK::Str(format!("this {} is not {}", self.show(&inner), an(&self.show(&want)).replace('`', ""))));
+            ex(EK::Call { callee: Box::new(ex(EK::Name("panic".into()))), targs: vec![], args: vec![ast::Arg { name: None, mode: Mode::Read, span, expr: text }] })
+        };
+        let arm = |kind, body| ast::Arm { pats: vec![ast::Pattern { kind, span }], guard: None, body, span };
+        let subject = Some(Box::new(low(self, h)));
+        let arms = vec![arm(ast::PK::Typed(t.clone(), name), hit), arm(ast::PK::Wild, other)];
+        self.expr(&ex(EK::When { mode, subject, arms }), &Exp::Any)
+    }
+
+    /// `Dog::name`, `dog::bark` and `Dog::new`: a lambda that does just that.
+    pub fn refer_fn(&mut self, of: &ast::Expr, name: &ast::Name, want: Option<Ty>, span: Span) -> HExpr {
+        let given = match want {
+            Some(Ty::Fn(ps, _)) => Some(ps),
+            _ => None,
+        };
+        let ex = |kind| ast::Expr { kind, span };
+        let of_type = Self::joined(of).filter(|n| {
+            let last = n.rsplit('.').next().unwrap();
+            self.lookup(n).is_none() && (last.starts_with(|c: char| c.is_uppercase()) || crate::parser::SIMPLE.iter().any(|s| s.0 == last))
+        });
+        let mut params: Vec<Ty> = vec![];
+        let mut whole = None;
+        let mut on = of.clone();
+        let ty = match &of_type {
+            Some(n) => {
+                let n = crate::parser::SIMPLE.iter().find(|s| s.0 == n).map_or(n.as_str(), |s| s.1);
+                match (n, &given) {
+                    ("List" | "Set" | "Map", Some(ps)) if !ps.is_empty() => ps[0].clone(),
+                    ("List", _) => Ty::List(Box::new(self.fresh())),
+                    ("Set" | "Map", _) => {
+                        let d = Diag::error("unknown-type", of.span, format!("what is in this {n}?")).help(format!("write a lambda: `{{ it.{} }}`", name.s));
+                        return self.unknown_error(span, d);
+                    }
+                    _ => match self.decl(n, of.span) {
+                        Some(Decl::Adt(a)) => {
+                            let args = (0..self.p.adts[a].tparams.len()).map(|_| self.fresh()).collect();
+                            Ty::Adt(a, args)
+                        }
+                        _ => self.ty(&ast::Type { kind: ast::TypeKind::Named(n.into(), vec![]), span: of.span }),
+                    },
+                }
+            }
+            None => {
+                let h = self.expr(of, &Exp::Any);
+                self.shallow(&h.ty)
+            }
+        };
+        if matches!(ty, Ty::Error) {
+            return self.bad(span);
+        }
+        let arg = |i: usize| ex(EK::Name(format!("$r{i}")));
+        let mut parens = true;
+        if let (Ty::Adt(a, _), true) = (&ty, of_type.is_some()) {
+            let adt = &self.p.adts[*a];
+            if name.s == "new" && !adt.is_enum {
+                params = adt.params.iter().map(|p| p.ty.clone()).collect();
+                whole = Some(of.clone());
+            } else if let Some(v) = adt.variants.iter().find(|v| adt.is_enum && v.name == name.s) {
+                params = v.fields.iter().map(|f| f.ty.clone()).collect();
+                whole = Some(ex(EK::Field { obj: Box::new(of.clone()), name: name.clone(), safe: false }));
+            } else if let Some(m) = self.static_fn(*a, &name.s) {
+                params = self.p.fns[m].params.iter().map(|p| p.ty.clone()).collect();
+                whole = Some(ex(EK::Field { obj: Box::new(of.clone()), name: name.clone(), safe: false }));
+            }
+        }
+        if whole.is_none() {
+            let own = match &ty {
+                Ty::Adt(a, _) => self.p.adts[*a].methods.clone(),
+                Ty::Iface(i, _) => self.p.iface_methods(*i),
+                _ => vec![],
+            };
+            let f = own.into_iter().find(|m| base(&self.p.fns[*m].name) == name.s).or_else(|| self.ext(&name.s, &ty, span));
+            let field = matches!(&ty, Ty::Adt(a, _) if !self.p.adts[*a].is_enum && self.p.adts[*a].variants[0].fields.iter().any(|f| f.name == name.s));
+            let Some(f) = f.filter(|_| !field) else {
+                if !field {
+                    let d = Diag::error("unknown-method", name.span, format!("`{}` has no function called `{}`", self.show(&ty), name.s));
+                    return self.unknown_error(span, d);
+                }
+                params = if of_type.is_some() { vec![ty] } else { vec![] };
+                if of_type.is_some() {
+                    on = arg(0);
+                }
+                let body = ex(EK::Field { obj: Box::new(on), name: name.clone(), safe: false });
+                return self.refer_lambda(params, given, body, span);
+            };
+            let f = &self.p.fns[f];
+            parens = !(f.getter || (f.runtime.is_some() && PROPS.contains(&name.s.as_str())));
+            let own: Vec<Ty> = f.params.iter().filter(|p| p.default.is_none()).map(|p| p.ty.clone()).collect();
+            if of_type.is_some() {
+                params.push(ty.clone());
+                on = arg(0);
+            }
+            params.extend(own);
+            whole = Some(ex(EK::Field { obj: Box::new(on), name: name.clone(), safe: false }));
+        }
+        let skip = (of_type.is_some() && matches!(&whole, Some(ast::Expr { kind: EK::Field { obj, .. }, .. }) if matches!(&obj.kind, EK::Name(n) if n == "$r0"))) as usize;
+        let whole = whole.unwrap();
+        let args = (skip..params.len()).map(|i| ast::Arg { name: None, mode: Mode::Read, span, expr: arg(i) }).collect();
+        let body = if parens { ex(EK::Call { callee: Box::new(whole), targs: vec![], args }) } else { whole };
+        self.refer_lambda(params, given, body, span)
+    }
+
+    fn refer_lambda(&mut self, params: Vec<Ty>, given: Option<Vec<Ty>>, body: ast::Expr, span: Span) -> HExpr {
+        let names = (0..params.len()).map(|i| ast::LambdaParam { pat: Pat::Name(ast::Name { s: format!("$r{i}"), span }), ty: None }).collect();
+        let l = ast::Lambda { whole: false, params: Some(names), body: ast::Block { span, stmts: vec![ast::Stmt { span, kind: ast::SK::Expr(body) }] } };
+        // What is asked for knows more than a function with type parameters.
+        let params = match given {
+            Some(g) if g.len() == params.len() => g.into_iter().zip(params).map(|(g, p)| if matches!(self.shallow(&g), Ty::Var(_)) { p } else { g }).collect(),
+            _ => params,
+        };
+        let ret = self.fresh();
+        self.lambda(&l, Some(Ty::Fn(params, Box::new(ret))), span)
     }
 
     /// `val area: Float get() = ...` of a class or interface.
@@ -338,7 +566,7 @@ impl Cx {
                 return self.call_fn(m, None, t, args, span);
             }
             let d = Diag::error("not-static", span, format!("`{}` needs an object to work on", name.s))
-                .help(format!("call it on a value, or declare it `static fun {}`", name.s));
+                .help(format!("call it on a value, or declare it `static function {}`", name.s));
             return self.unknown_error(span, d);
         }
         let names: Vec<&str> = adt.variants.iter().filter(|_| adt.is_enum).map(|v| v.name.as_str()).chain(adt.methods.iter().map(|m| self.p.fns[*m].name.as_str())).collect();
@@ -365,6 +593,8 @@ impl Cx {
                 let args = args.iter().zip(&ps).map(|(a, p)| self.check(&a.expr, p)).collect();
                 hx(HK::CallVal(bx(f), args), *r, span)
             }
+            // `twice(5)` on an object with a function called `invoke`
+            t if self.can_do(&t, "invoke") => self.method(f, &ast::Name { s: "invoke".into(), span }, &[], args, &Exp::Any, span),
             t => {
                 let d = Diag::error("not-callable", f.span, format!("`{}` is not a function", self.show(&t)));
                 self.unknown_error(span, d)
@@ -410,7 +640,10 @@ impl Cx {
             }
             ("List" | "repeat", [count, f]) => {
                 let c = self.check(&count.expr, &Ty::Int);
-                let src = if n == "List" {
+                let plain = |e: &ast::Expr| matches!(&e.kind, EK::Lambda(l) if l.params.is_none() && matches!(&l.body.stmts[..], [ast::Stmt { kind: ast::SK::Expr(x), .. }] if matches!(x.kind, EK::Int(_) | EK::Float(_) | EK::Bool(_) | EK::Char(_))));
+                let src = if n == "List" && plain(&f.expr) {
+                    "{ $recv.$filled($body) }"
+                } else if n == "List" {
                     "{ var $out = []; for (@x in 0..<$recv) $out.add($body); $out }"
                 } else {
                     "{ for (@x in 0..<$recv) { $body } }"
@@ -535,7 +768,7 @@ impl Cx {
         match (t, &w) {
             (_, Ty::Var(_)) => 1,
             (Ty::Error | Ty::Never, _) => 1,
-            (Ty::Int, Ty::Float) if literal => 1,
+            (Ty::Int, Ty::Float) => 1,
             (Ty::Nullable(a), Ty::Nullable(b)) => self.score(a, false, b),
             (_, Ty::Nullable(b)) => self.score(t, literal, b).min(2),
             (Ty::Adt(a, _), Ty::Adt(b, _)) if a != b && self.p.descends(*a, *b) => 2,
@@ -593,6 +826,14 @@ impl Cx {
             args = &with;
         }
         let native = self.p.adts[a].native;
+        // Making one can fail, so there is only the function that handles that.
+        let begins = self.p.adts[a].methods.iter().any(|m| self.p.fns[*m].name == "$begin" && self.p.fns[*m].owner == Owner::Adt(a));
+        if begins && up && self.fc.owner != Owner::Adt(a) {
+            let n = self.p.adts[a].name.clone();
+            let d = Diag::error("inheritance", span, format!("making a `{n}` can fail, so it cannot be a parent class")).help(format!("check the values in a `static function` of `{n}` instead of in `init`"));
+            return self.unknown_error(span, d);
+        }
+        let no_main = native || begins;
         let others: Vec<FnId> = if up { vec![] } else { self.p.adts[a].methods.iter().copied().filter(|m| base(&self.p.fns[*m].name) == "$new").collect() };
         let mut chosen = vec![];
         if native && others.is_empty() {
@@ -604,14 +845,14 @@ impl Cx {
             }
             return self.unknown_error(span, d);
         }
-        if let (true, [one]) = (native, &others[..]) {
+        if let (true, [one]) = (no_main, &others[..]) {
             return self.call_exact(*one, None, targs, args, span);
         }
         if !others.is_empty() {
             let adt = &self.p.adts[a];
             // A native class has no main constructor.
             let mut lists = vec![(adt.tparams.clone(), adt.params.clone())];
-            if native {
+            if no_main {
                 lists.clear();
             }
             let first = lists.len();
@@ -619,7 +860,7 @@ impl Cx {
             let (hits, same) = self.choose(&lists, args);
             chosen = same;
             match hits[..] {
-                [0] if !native => args = &chosen,
+                [0] if !no_main => args = &chosen,
                 [i] => return self.call_exact(others[i - first], None, targs, &chosen, span),
                 _ => {
                     let n = self.p.adts[a].name.clone();
@@ -909,16 +1150,16 @@ impl Cx {
     }
 
     fn mode_words(&mut self, what: &str, p: &ParamDef, a: &ast::Arg, strict: bool) {
-        let word = |m| if m == Mode::Mut { "mut" } else { "own" };
+        let word = |m| if m == Mode::Mut { "mutate" } else { "own" };
         let d = match (p.mode, a.mode) {
             (Mode::Mut, Mode::Read | Mode::Own) => {
-                Diag::error("needs-mut", a.span, format!("`{what}` changes `{}`, so the call has to say so", p.name)).help("write `mut` before the argument")
+                Diag::error("needs-mutate", a.span, format!("`{what}` changes `{}`, so the call has to say so", p.name)).help("write `mutate` before the argument")
             }
             (Mode::Read, m @ (Mode::Mut | Mode::Own)) => {
                 Diag::error("needless-mode", a.span, format!("`{what}` only reads `{}`", p.name)).help(format!("remove `{}`", word(m)))
             }
             (Mode::Own, Mode::Mut) if strict => {
-                Diag::error("needless-mode", a.span, format!("`{what}` takes `{}` for good; it does not change it in place", p.name)).help("write `own` instead of `mut`")
+                Diag::error("needless-mode", a.span, format!("`{what}` takes `{}` for good; it does not change it in place", p.name)).help("write `own` instead of `mutate`")
             }
             _ => return,
         };
@@ -1177,6 +1418,9 @@ impl Cx {
                 }
             };
         }
+        if let Some((x, t)) = cast_at(obj, safe) {
+            return self.cast(x, t, safe, obj.span, Mode::Read, |e, safe| ast::Expr { kind: EK::Field { obj: Box::new(e), name: name.clone(), safe }, span });
+        }
         if !safe {
             let whole = ast::Expr { kind: EK::Field { obj: Box::new(obj.clone()), name: name.clone(), safe }, span };
             if let Some(h) = self.type_ref(&whole).and_then(|a| self.the_object(a, span)) {
@@ -1276,6 +1520,12 @@ impl Cx {
                     }
                     let t = self.p.field_ty(*a, args, 0, i);
                     let t = self.shallow(&t);
+                    if let (true, Ty::Nullable(real)) = (self.p.adts[*a].variants[0].fields[i].held, &t) {
+                        self.name_at = None;
+                        self.refer(name.span, Sym::Field(*a, 0, i));
+                        let real = (**real).clone();
+                        return hx(HK::NotNull(bx(hx(HK::Field(bx(recv), *a, i), t, span))), real, span);
+                    }
                     self.name_at = None;
                     self.refer(name.span, Sym::Field(*a, 0, i));
                     return self.known(hx(HK::Field(bx(recv), *a, i), t, span));
@@ -1383,7 +1633,7 @@ impl Cx {
                 if n == "copy" && adt.data && !adt.is_enum {
                     return self.copy(recv, *a, args, span);
                 }
-                if !adt.is_enum && adt.variants[0].fields.iter().any(|f| f.name == n && matches!(f.ty, Ty::Fn(..))) {
+                if !adt.is_enum && adt.variants[0].fields.iter().any(|f| f.name == n && (matches!(f.ty, Ty::Fn(..)) || self.can_do(&f.ty, "invoke"))) {
                     let f = self.field(recv, name, span);
                     return self.call_value(f, args, span);
                 }
@@ -1714,7 +1964,7 @@ impl Cx {
             t => {
                 let mut d = Diag::error("type-mismatch", span, format!("`[...]` does not work on `{}`", self.show(t)));
                 if matches!(t, Ty::Adt(..)) {
-                    d = d.help("give the class a `fun get(index: Int): ...` to allow it");
+                    d = d.help("give the class a `function get(index: Int): ...` to allow it");
                 }
                 self.unknown_error(span, d)
             }

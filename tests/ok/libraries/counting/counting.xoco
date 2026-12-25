@@ -1,10 +1,10 @@
 enum Problem { TooBig(limit: Int), Odd }
 native class Counter {
     native constructor(start: Int)
-    native fun add(by: Int) throws Problem
-    native fun total(): Int
-    native own fun finish(): String
+    native function add(by: Int) throws Problem
+    native function total(): Int
+    native own function finish(): String
 }
-native fun small(n: Int): Int
-native fun crash()
-native fun stats(xs: List<Float>, names: Map<String, Int>): (Float, List<String>)
+native function small(n: Int): Int
+native function crash()
+native function stats(xs: List<Float>, names: Map<String, Int>): (Float, List<String>)

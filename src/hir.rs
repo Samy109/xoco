@@ -126,6 +126,8 @@ pub enum HK {
     Char(char),
     Str(String),
     Null,
+    /// `val a: Int`: nothing yet.
+    Later,
     /// A top-level or `static` value that is made once and shared.
     Static(usize),
     Template(Vec<TPart>),
@@ -247,7 +249,7 @@ macro_rules! kids {
             /// Visit direct sub-expressions.
             pub fn $name<'a>(&'a $($m)? self, f: &mut dyn FnMut(&'a $($m)? HExpr)) {
                 match &$($m)? self.kind {
-                    HK::Unit | HK::Int(_) | HK::Float(_) | HK::Bool(_) | HK::Char(_) | HK::Str(_) | HK::Null | HK::Static(_)
+                    HK::Unit | HK::Int(_) | HK::Float(_) | HK::Bool(_) | HK::Char(_) | HK::Str(_) | HK::Null | HK::Later | HK::Static(_)
                     | HK::Var { .. } | HK::SetNew | HK::Break(_) | HK::Continue(_) | HK::Return(None) => {}
                     HK::Template(ps) => for p in ps { if let TPart::Code(e) = p { f(e) } },
                     HK::Field(e, ..) | HK::TupleField(e, _) | HK::Neg(e) | HK::Not(e) | HK::NotNull(e) | HK::Wrap(e)
@@ -331,6 +333,10 @@ pub struct FieldDef {
     pub private: bool,
     pub protected: bool,
     pub boxed: bool,
+    /// Gets its value in `init`, or later.
+    pub late: bool,
+    /// Has nothing in it before that, so it is kept as `T?`.
+    pub held: bool,
     pub default: Option<ast::Expr>,
     /// Set for properties declared in the class body.
     pub init: Option<HExpr>,
@@ -486,6 +492,21 @@ impl Program {
                 && matches!(&f.params[..], [ParamDef { mode: Mode::Read, ty: Ty::Adt(b, _), .. }] if self.descends(a, *b))
         })
     }
+    /// The `equals` that says when two objects of a class are the same.
+    pub fn equals_fn(&self, a: AdtId) -> Option<FnId> {
+        self.own_fn(a, "equals", &Ty::Bool, 1)
+    }
+    /// The `hashCode` that goes with it.
+    pub fn hash_fn(&self, a: AdtId) -> Option<FnId> {
+        self.own_fn(a, "hashCode", &Ty::Int, 0)
+    }
+    fn own_fn(&self, a: AdtId, name: &str, ret: &Ty, params: usize) -> Option<FnId> {
+        self.adts[a].methods.iter().copied().find(|m| {
+            let f = &self.fns[*m];
+            f.name == name && !f.is_static && f.self_mode == Mode::Read && f.ret.as_ref() == Some(ret) && f.throws.is_none() && f.params.len() == params && f.body.is_some()
+                && f.params.iter().all(|p| p.mode == Mode::Read && matches!(&p.ty, Ty::Adt(b, _) if self.descends(a, *b)))
+        })
+    }
     /// An enum whose cases hold nothing: ordered as written.
     pub fn plain_enum(&self, a: AdtId) -> bool {
         let a = &self.adts[a];
@@ -621,6 +642,8 @@ impl Program {
         self.all_parts(t, &mut vec![], &|p, t| match t {
             Ty::Float | Ty::Map(..) | Ty::Set(_) | Ty::Fn(..) | Ty::Iface(..) | Ty::Handle(..) | Ty::Range => Some(false),
             Ty::Adt(a, _) if p.in_family(*a) || p.adts[*a].native => Some(false),
+            // Equal objects have to end up in the same place.
+            Ty::Adt(a, _) if p.equals_fn(*a).is_some() => Some(p.hash_fn(*a).is_some()),
             Ty::Param(i) => Some(p.tparams[*i].hashable),
             _ => None,
         }, true)
@@ -630,6 +653,7 @@ impl Program {
     pub fn can_derive_hash(&self, t: &Ty) -> bool {
         self.all_parts(t, &mut vec![], &|p, t| match t {
             Ty::Adt(a, _) if p.in_family(*a) || p.adts[*a].native => Some(false),
+            Ty::Adt(a, _) if p.equals_fn(*a).is_some() => Some(p.hash_fn(*a).is_some()),
             Ty::Float | Ty::Map(..) | Ty::Set(_) | Ty::Fn(..) | Ty::Iface(..) | Ty::Handle(..) | Ty::Range => Some(false),
             _ => None,
         }, true)

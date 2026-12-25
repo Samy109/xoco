@@ -2,6 +2,6 @@ val UNIT = "cm"
 
 data class Box(w: Int, h: Int)
 
-fun area(b: Box): Int = multiply(b.w, b.h)
+function area(b: Box): Int = multiply(b.w, b.h)
 
-private fun multiply(a: Int, b: Int): Int = a * b
+private function multiply(a: Int, b: Int): Int = a * b

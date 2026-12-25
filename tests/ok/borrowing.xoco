@@ -1,33 +1,33 @@
 // Borrowing corners: places where generated code could go wrong.
 class Pet(var name: String, var toys: List<String>)
 class Owner(var pet: Pet?, var pets: List<Pet>)
-fun rename(mut p: Pet, own n: String) { p.name = n }
-fun addToy(mut toys: List<String>, t: String) { toys.add(t) }
-fun swapNames(mut a: Pet, mut b: Pet) { val t = a.name; a.name = b.name; b.name = t }
-fun longest(xs: List<String>): String? {
+function rename(mutate p: Pet, own n: String) { p.name = n }
+function addToy(mutate toys: List<String>, t: String) { toys.add(t) }
+function swapNames(mutate a: Pet, mutate b: Pet) { val t = a.name; a.name = b.name; b.name = t }
+function longest(xs: List<String>): String? {
     var best: String? = null
     for (x in xs) if (best == null || x.size > best.size) best = x
     return best
 }
-fun <T> firstOr(xs: List<T>, own other: T): T = xs.first() ?: other
-fun count(p: Pet?): Int = p?.toys?.size ?: 0
-own fun Pet.retire(): String = name + " retired"
-mut fun Pet.play() { for (mut t in toys) t += "!" }
-fun Pet.toyCount(): Int = toys.size
+function <T> firstOr(xs: List<T>, own other: T): T = xs.first() ?: other
+function count(p: Pet?): Int = p?.toys?.size ?: 0
+own function Pet.retire(): String = name + " retired"
+mutate function Pet.play() { for (mutate t in toys) t += "!" }
+function Pet.toyCount(): Int = toys.size
 class Tree(var value: Int, var kids: List<Tree>) {
-    fun total(): Int = value + kids.sumOf { it.total() }
-    mut fun double() { value *= 2; for (mut k in kids) k.double() }
-    fun depth(): Int = 1 + (kids.map { it.depth() }.max() ?: 0)
+    function total(): Int = value + kids.sumOf { it.total() }
+    mutate function double() { value *= 2; for (mutate k in kids) k.double() }
+    function depth(): Int = 1 + (kids.map { it.depth() }.max() ?: 0)
 }
-fun main() {
+function main() {
     var o = Owner(Pet("Rex", ["ball"]), [Pet("Tom", []), Pet("Kit", ["mouse"])])
-    rename(mut o.pets[0], "Tim")
-    addToy(mut o.pets[0].toys, "rope")
+    rename(mutate o.pets[0], "Tim")
+    addToy(mutate o.pets[0].toys, "rope")
     o.pets[1].play()
     println(o.pets.map { it.name + it.toys })
     println(count(o.pet) + count(null))
     if (o.pet != null) println(o.pet!!.name)
-    when (mut o.pet) { null -> {}, p -> { p.name += "y"; p.play() } }
+    when (mutate o.pet) { null -> {}, p -> { p.name += "y"; p.play() } }
     println(o.pet?.name)
     o.pet?.play()
     println(o.pet?.toys)
@@ -39,7 +39,7 @@ fun main() {
     t.double()
     println("${t.total()} ${t.depth()} ${t.kids[1].kids[0].value}")
     var a = Pet("A", []); var b = Pet("B", [])
-    swapNames(mut a, mut b)
+    swapNames(mutate a, mutate b)
     println(a.name + b.name)
     var grid = [[1, 2], [3, 4]]
     grid[0][1] += grid[1][0]
@@ -69,12 +69,12 @@ fun main() {
     println(text)
     label()
 }
-fun divide(a: Int, b: Int): (Int, Int) = (a / b, a % b)
-fun risky(n: Int): Int throws String {
+function divide(a: Int, b: Int): (Int, Int) = (a / b, a % b)
+function risky(n: Int): Int throws String {
     for (i in 0..n) { if (i == 2) throw "two" }
     return n
 }
-fun label() {
+function label() {
     outer()
     val s = Shared([1, 2])
     val t = s
@@ -82,7 +82,7 @@ fun label() {
     println(s.get().sum())
     println(s.with { it.size })
 }
-fun outer() {
+function outer() {
     var xs = [3, 1, 2]
     while (xs.isNotEmpty()) { val x = xs.removeLast() ?: break; if (x == 1) continue; print("$x ") }
     println()

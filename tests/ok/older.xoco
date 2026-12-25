@@ -1,0 +1,22 @@
+// The short words from the first days still work, also next to the long ones.
+class Counter(var n: Int) {
+    mut fun up() { n += 1 }
+    mutate function down() { n -= 1 }
+}
+
+fun fill(mut l: List<Int>) { l.add(1) }
+function empty(mutate l: List<Int>) { l.clear() }
+
+fun main() {
+    var c = Counter(3)
+    c.up()
+    c.down()
+    var l = [5]
+    fill(mut l)
+    print("${l.size} ")
+    fill(mutate l)
+    println(l, c.n)
+    empty(mut l)
+    for (mut x in l) x += 1
+    println(l)
+}

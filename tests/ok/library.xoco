@@ -1,6 +1,6 @@
 // The built-in functions.
-class P(name: String, var age: Int) { mut fun older() { age += 1 } }
-fun main() {
+class P(name: String, var age: Int) { mutate function older() { age += 1 } }
+function main() {
     val xs = [3, 1, 2, 3]
     println(xs.indices, xs.lastIndex, xs.lastIndexOf(3), xs.lastIndexOf(9))
     xs.forEachIndexed { i, x -> print("$i:$x ") }

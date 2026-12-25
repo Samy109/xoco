@@ -6,17 +6,19 @@ old Mexican root of the word "chocolate": Java is coffee, Xoco is chocolate.
 - **Safe like Rust:** no null crashes, no data races, no use of values that are gone, and `when`
   must cover every case. No garbage collector.
 - **Structured like Java:** classes with inheritance, interfaces, enums, overloading,
-  `private`, `throws`. Write `fun size(): Int` or `int size()`, as you like. Where the four
+  `private`, `throws`. Write `function size(): Int` or `int size()`, as you like. Where the four
   languages disagree, Java wins.
 - **Quick to write like Python:** scripts, comprehensions, slices, no semicolons.
 - **Sweet like Kotlin:** `val`, `?.`, `?:`, string templates, lambdas, data classes,
   `sealed` classes, properties, `by lazy`, delegation.
+- **Fast like C:** a native program, compiled ahead of time. In six small tests it took between 0.3 and
+  1.6 times as long as the same program in C ([the numbers](docs/DESIGN.md#how-fast-it-is)).
 - **Not alone:** programs can use libraries written in Rust, C and C++, with plain Xoco code.
 
 ```xoco
 data class Player(name: String, score: Int)
 
-fun main() {
+function main() {
     val players = [Player("Ann", 30), Player("Bob", 45)]
     val best = players.maxBy { it.score }
     println("Winner: ${best?.name ?: "nobody"}")
@@ -29,12 +31,12 @@ Winner: Bob
 Mistakes are explained, with a way to fix them:
 
 ```text
-error[needs-mut]: `grow` changes `xs`, so the call has to say so
+error[needs-mutate]: `grow` changes `xs`, so the call has to say so
  --> game.xoco:4:10
   |
 4 |     grow(xs)
   |          ^^
-  = help: write `mut` before the argument
+  = help: write `mutate` before the argument
 ```
 
 ## Libraries
@@ -46,7 +48,7 @@ xoco add regex
 ```
 import regex
 
-fun main() {
+function main() {
     val numbers = try { Regex("[0-9]+") } catch (e) { panic(e) }
     for (m in numbers.findIter("3 cats and 12 dogs")) println(m.asStr)
 }

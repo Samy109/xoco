@@ -1,21 +1,21 @@
 // is on interfaces
-interface Swimmer1 { fun swim(): String }
-interface Flyer1 { fun fly(): String
- mut fun up() }
-abstract class Pet1(name: String) { abstract fun noise(): String }
-class Dog1(name: String) : Pet1(name), Swimmer1 { override fun noise(): String = "woof"
- fun swim(): String = "$name paddles" }
-class Cat1(name: String) : Pet1(name) { override fun noise(): String = "meow" }
+interface Swimmer1 { function swim(): String }
+interface Flyer1 { function fly(): String
+ mutate function up() }
+abstract class Pet1(name: String) { abstract function noise(): String }
+class Dog1(name: String) : Pet1(name), Swimmer1 { override function noise(): String = "woof"
+ function swim(): String = "$name paddles" }
+class Cat1(name: String) : Pet1(name) { override function noise(): String = "meow" }
 class Duck1(name: String) : Pet1(name), Swimmer1, Flyer1 { var h = 0
- override fun noise(): String = "quack"
- fun swim(): String = "$name floats"
- fun fly(): String = "$name flies $h"
- mut fun up() { h += 1 } }
-class Fish1(n: Int) : Swimmer1 { fun swim(): String = "fish $n" }
-fun check1(p: Pet1) { if (p is Swimmer1) println(p.swim(), p.name, p.noise()) else println("${p.name} sinks")
+ override function noise(): String = "quack"
+ function swim(): String = "$name floats"
+ function fly(): String = "$name flies $h"
+ mutate function up() { h += 1 } }
+class Fish1(n: Int) : Swimmer1 { function swim(): String = "fish $n" }
+function check1(p: Pet1) { if (p is Swimmer1) println(p.swim(), p.name, p.noise()) else println("${p.name} sinks")
  when (p) { is Flyer1 -> println(p.fly())
   else -> println("no fly") } }
-fun part1() { check1(Dog1("rex"))
+function part1() { check1(Dog1("rex"))
  check1(Cat1("tom"))
  check1(Duck1("don"))
  val all: List<Swimmer1> = [Fish1(1), Duck1("d2"), Dog1("r")]
@@ -27,42 +27,42 @@ fun part1() { check1(Dog1("rex"))
  println(f.swim()) }
 
 // sealed
-sealed class Shape2 { abstract fun area(): Float }
-class Circle2(r: Float) : Shape2() { override fun area(): Float = r * r * 3.0 }
-class Sq2(s: Float) : Shape2() { override fun area(): Float = s * s }
-object Dot2 : Shape2() { override fun area(): Float = 0.0 }
+sealed class Shape2 { abstract function area(): Float }
+class Circle2(r: Float) : Shape2() { override function area(): Float = r * r * 3.0 }
+class Sq2(s: Float) : Shape2() { override function area(): Float = s * s }
+object Dot2 : Shape2() { override function area(): Float = 0.0 }
 sealed interface Result2<T> { }
 class Ok2x2<T>(value: T) : Result2<T>
 class Err2x2<T>(why: String) : Result2<T>
-fun name2(s: Shape2): String = when (s) { is Circle2 -> "circle ${s.r}"
+function name2(s: Shape2): String = when (s) { is Circle2 -> "circle ${s.r}"
  is Sq2 -> "square"
  Dot2 -> "dot" }
-fun parts2(s: Shape2): Float = when (s) { Circle2(r) -> r
+function parts2(s: Shape2): Float = when (s) { Circle2(r) -> r
  Sq2(x) -> x
  is Dot2 -> 0.0 }
-fun get2(r: Result2<Int>): Int = when (r) { is Ok2x2<Int> -> r.value
+function get2(r: Result2<Int>): Int = when (r) { is Ok2x2<Int> -> r.value
  is Err2x2<Int> -> r.why.size }
-fun part2() { for (s in [Circle2(1.0), Sq2(2.0), Dot2]) println(name2(s), s.area(), parts2(s))
+function part2() { for (s in [Circle2(1.0), Sq2(2.0), Dot2]) println(name2(s), s.area(), parts2(s))
  println(get2(Ok2x2(4)), get2(Err2x2("bad"))) }
 
 // gensealed
 sealed class Tree3<T> { }
 class Leaf3<T> : Tree3<T>()
 class Node3<T>(left: Tree3<T>, value: T, right: Tree3<T>) : Tree3<T>()
-fun size3(t: Tree3<Int>): Int = when (t) { is Leaf3<Int> -> 0
+function size3(t: Tree3<Int>): Int = when (t) { is Leaf3<Int> -> 0
  is Node3<Int> -> size3(t.left) + 1 + size3(t.right) }
-fun <T> depth3(t: Tree3<T>): Int = when (t) { Leaf3 -> 0
+function <T> depth3(t: Tree3<T>): Int = when (t) { Leaf3 -> 0
  Node3(l, _, r) -> 1 + max(depth3(l), depth3(r)) }
-fun part3() { val t: Tree3<Int> = Node3(Node3(Leaf3(), 1, Leaf3()), 2, Leaf3())
+function part3() { val t: Tree3<Int> = Node3(Node3(Leaf3(), 1, Leaf3()), 2, Leaf3())
  println(size3(t), depth3(t)) }
 
 // family
-class Names2x4(first: String, rest: String...) { fun all(): List<String> = [first] + rest }
+class Names2x4(first: String, rest: String...) { function all(): List<String> = [first] + rest }
 class Kid4(n: String) : Names2x4(n, "x", "y")
 class Base4 { var hp: Int = 10 set(v) { field = min(v, 100) } }
-class Boss4 : Base4() { mut fun rage() { hp = 500 
+class Boss4 : Base4() { mutate function rage() { hp = 500 
   hp -= 1 } }
-fun part4() { println(Kid4("k").all())
+function part4() { println(Kid4("k").all())
  var b = Boss4()
  b.rage()
  println(b.hp, b)
@@ -70,7 +70,7 @@ fun part4() { println(Kid4("k").all())
  q.hp += 5
  println(q.hp) }
 
-fun main() {
+function main() {
     println("-- is on interfaces")
     part1()
     println("-- sealed")

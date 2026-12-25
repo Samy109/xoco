@@ -6,7 +6,7 @@ enum Expr {
 }
 enum ParseError { Unexpected(at: Int), Ended }
 
-fun tokenize(text: String): List<Token> throws ParseError {
+function tokenize(text: String): List<Token> throws ParseError {
     var out: List<Token> = []
     val cs = text.chars()
     var i = 0
@@ -33,9 +33,9 @@ fun tokenize(text: String): List<Token> throws ParseError {
 
 class Parser(tokens: List<Token>) {
     private var pos = 0
-    private fun peek(): Token? = if (pos < tokens.size) tokens[pos] else null
+    private function peek(): Token? = if (pos < tokens.size) tokens[pos] else null
 
-    mut fun sum(): Expr throws ParseError {
+    mutate function sum(): Expr throws ParseError {
         var left = try product()
         while (true) {
             val op = when (peek()) {
@@ -47,7 +47,7 @@ class Parser(tokens: List<Token>) {
         }
         return left
     }
-    mut fun product(): Expr throws ParseError {
+    mutate function product(): Expr throws ParseError {
         var left = try atom()
         while (true) {
             val op = when (peek()) {
@@ -59,7 +59,7 @@ class Parser(tokens: List<Token>) {
         }
         return left
     }
-    mut fun atom(): Expr throws ParseError {
+    mutate function atom(): Expr throws ParseError {
         val t = peek() ?: throw ParseError.Ended
         pos += 1
         return when (t) {
@@ -74,7 +74,7 @@ class Parser(tokens: List<Token>) {
     }
 }
 
-fun eval(e: Expr): Float = when (e) {
+function eval(e: Expr): Float = when (e) {
     Value(v) -> v
     Binary(op, l, r) -> {
         val (a, b) = (eval(l), eval(r))
@@ -82,13 +82,13 @@ fun eval(e: Expr): Float = when (e) {
     }
 }
 
-fun calc(s: String): Float throws ParseError {
+function calc(s: String): Float throws ParseError {
     var p = Parser(try tokenize(s))
     val e = try p.sum()
     return eval(e)
 }
 
-fun main() {
+function main() {
     for (s in ["1 + 2 * 3", "(1 + 2) * 3", "2 *", "4 $ 4", "10 / 4 - 1"]) {
         val r = try { calc(s).toString() } catch (e) { "error $e" }
         println("$s = $r")

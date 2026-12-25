@@ -1,7 +1,7 @@
 // Short ways to write things, from Kotlin and Python.
 typealias Grid = List<List<Int>>
 data class Point(x: Int, y: Int) {
-    fun plus(o: Point): Point = Point(x + o.x, y + o.y)
+    function plus(o: Point): Point = Point(x + o.x, y + o.y)
 }
 interface Animal
 class Dog(age: Int) : Animal
@@ -9,22 +9,22 @@ class Cat : Animal
 
 class Board(size: Int) {
     var cells: List<Int> = [0 for _ in 0..<size * size]
-    fun get(at: (Int, Int)): Int = cells[at.0 * size + at.1]
-    mut fun set(at: (Int, Int), v: Int) { cells[at.0 * size + at.1] = v }
-    fun contains(n: Int): Bool = n in cells
+    function get(at: (Int, Int)): Int = cells[at.0 * size + at.1]
+    mutate function set(at: (Int, Int), v: Int) { cells[at.0 * size + at.1] = v }
+    function contains(n: Int): Bool = n in cells
 }
 class Names(var all: List<String>) {
-    fun get(i: Int): String = all[i]
-    mut fun set(i: Int, own v: String) { all[i] = v }
+    function get(i: Int): String = all[i]
+    mutate function set(i: Int, own v: String) { all[i] = v }
 }
 
-fun total(g: Grid): Int = g.map { it.sum() }.sum()
-fun age(a: Animal): Int {
+function total(g: Grid): Int = g.map { it.sum() }.sum()
+function age(a: Animal): Int {
     if (a !is Dog) return 0
     return a.age
 }
 
-fun main() {
+function main() {
     // do ... while
     var i = 0
     do {
@@ -35,8 +35,8 @@ fun main() {
     println()
 
     // functions inside functions, which can call each other
-    fun fact(n: Int): Int = if (n < 2) 1 else n * fact(n - 1)
-    fun <T> twice(x: T): List<T> = [x.clone(), x.clone()]
+    function fact(n: Int): Int = if (n < 2) 1 else n * fact(n - 1)
+    function <T> twice(x: T): List<T> = [x.clone(), x.clone()]
     println(fact(5), twice("a"))
 
     println(total([[1, 2], [3]]))

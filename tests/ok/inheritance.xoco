@@ -1,50 +1,50 @@
 interface Speaker {
-    fun speak(): String
-    fun twice(): String = speak() + speak()
+    function speak(): String
+    function twice(): String = speak() + speak()
 }
 
 abstract class Animal(name: String, var age: Int = 1) : Speaker {
     var friends: List<Animal> = []
     private var secret = "s"
 
-    abstract fun sound(): String
-    fun legs(): Int = 4
-    fun speak(): String = "$name says ${sound()}. "
-    fun describe(): String = "$name ($age) with ${legs()} legs"
-    mut fun birthday() { age += 1 }
-    static fun kinds(): Int = 3
-    fun peek(): String = secret
+    abstract function sound(): String
+    function legs(): Int = 4
+    function speak(): String = "$name says ${sound()}. "
+    function describe(): String = "$name ($age) with ${legs()} legs"
+    mutate function birthday() { age += 1 }
+    static function kinds(): Int = 3
+    function peek(): String = secret
 }
 
 class Dog(name: String, breed: String) : Animal(name) {
     var tricks: List<String> = []
-    override fun sound(): String = "woof"
-    mut fun learn(trick: String) { tricks.add(trick) }
-    override fun describe(): String = super.describe() + ", a $breed"
+    override function sound(): String = "woof"
+    mutate function learn(trick: String) { tricks.add(trick) }
+    override function describe(): String = super.describe() + ", a $breed"
 }
 
 class Puppy(name: String) : Dog(name, "mix") {
-    override fun sound(): String = "yip"
-    override mut fun birthday() {
+    override function sound(): String = "yip"
+    override mutate function birthday() {
         super.birthday()
         learn("grow")
     }
 }
 
 class Bird(name: String, canFly: Bool) : Animal(name, 3) {
-    override fun legs(): Int = 2
-    override fun sound(): String = "tweet"
-    fun twice(): String = "only once: " + speak()
-    fun toString(): String = "<bird $name>"
+    override function legs(): Int = 2
+    override function sound(): String = "tweet"
+    function twice(): String = "only once: " + speak()
+    function toString(): String = "<bird $name>"
 }
 
-fun celebrate(mut a: Animal) { a.birthday() }
-fun Animal.shout(): String = sound().uppercase() + "!"
-fun Speaker.quote(): String = "'" + speak() + "'"
-fun hear(s: Speaker): String = s.twice()
-fun <S: Speaker> hearAny(s: S): String = s.speak()
+function celebrate(mutate a: Animal) { a.birthday() }
+function Animal.shout(): String = sound().uppercase() + "!"
+function Speaker.quote(): String = "'" + speak() + "'"
+function hear(s: Speaker): String = s.twice()
+function <S: Speaker> hearAny(s: S): String = s.speak()
 
-fun kind(a: Animal): String = when (a) {
+function kind(a: Animal): String = when (a) {
     Puppy p -> "puppy ${p.name}"
     is Dog -> "dog"
     Bird b if !b.canFly -> "walking bird"
@@ -52,14 +52,14 @@ fun kind(a: Animal): String = when (a) {
 }
 
 class Box<T>(var item: T) {
-    fun show(): String = "[$item]"
-    mut fun put(own x: T) { item = x }
+    function show(): String = "[$item]"
+    mutate function put(own x: T) { item = x }
 }
 class LoudBox<T>(item: T, var volume: Int) : Box<T>(item) {
-    override fun show(): String = super.show() + "!".repeat(volume)
+    override function show(): String = super.show() + "!".repeat(volume)
 }
 
-fun main() {
+function main() {
     var rex = Dog("Rex", "lab")
     println(rex.describe())
     rex.learn("sit")
@@ -67,7 +67,7 @@ fun main() {
     println(rex.age)
     println(rex)
     var pup = Puppy("Bit")
-    celebrate(mut pup)
+    celebrate(mutate pup)
     println(pup.tricks)
     println(pup.speak() + pup.twice())
     val zoo: List<Animal> = [rex.clone(), pup, Bird("Tui", false)]

@@ -7,45 +7,45 @@ enum BankError {
 class Account(owner: String) {
     private var balance = 0
 
-    mut fun deposit(amount: Int) { balance += amount }
+    mutate function deposit(amount: Int) { balance += amount }
 
-    mut fun withdraw(amount: Int) throws BankError {
+    mutate function withdraw(amount: Int) throws BankError {
         if (amount > balance) throw BankError.NotEnough(amount - balance)
         balance -= amount
     }
 
-    fun show(): String = "$owner has $balance"
+    function show(): String = "$owner has $balance"
 }
 
 class Bank {
     var accounts: Map<String, Account> = [:]
 
-    mut fun open(name: String, amount: Int) {
+    mutate function open(name: String, amount: Int) {
         var a = Account(name)
         a.deposit(amount)
         accounts[name] = a
     }
 
-    mut fun withdraw(name: String, amount: Int) throws BankError {
-        when (mut accounts[name]) {
+    mutate function withdraw(name: String, amount: Int) throws BankError {
+        when (mutate accounts[name]) {
             null -> throw BankError.NoAccount(name)
             account -> try account.withdraw(amount)
         }
     }
 
-    mut fun transfer(from: String, to: String, amount: Int) throws BankError {
+    mutate function transfer(from: String, to: String, amount: Int) throws BankError {
         if (!accounts.containsKey(to)) throw BankError.NoAccount(to)
         try withdraw(from, amount)
         accounts[to]?.deposit(amount)
     }
 }
 
-fun explain(e: BankError): String = when (e) {
+function explain(e: BankError): String = when (e) {
     NotEnough(missing) -> "you need $missing more"
     NoAccount(name) -> "nobody here is called $name"
 }
 
-fun main() {
+function main() {
     var bank = Bank()
     bank.open("Ann", 100)
     bank.open("Bob", 20)

@@ -241,7 +241,7 @@ impl Drop for Gone {
 /// The functions and types that one of the two compilers does not accept.
 fn trouble(work: &Path, name: &str, made: &Adopted) -> Result<Vec<String>, String> {
     let entry = work.join("try.xoco");
-    std::fs::write(&entry, format!("import {name}\nfun main() {{ }}\n")).map_err(|e| e.to_string())?;
+    std::fs::write(&entry, format!("import {name}\nfunction main() {{ }}\n")).map_err(|e| e.to_string())?;
     let c = compile_as(&entry, Make { all: true, ..Make::default() }, None)?;
     let mut out: Vec<String> = vec![];
     let mut note = |k: Option<&String>| {

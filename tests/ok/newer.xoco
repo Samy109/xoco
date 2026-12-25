@@ -1,18 +1,18 @@
 class NotFound(val name: String)
 class TooBig(val size: Int)
 
-fun find(name: String): Int throws NotFound, TooBig {
+function find(name: String): Int throws NotFound, TooBig {
     if (name == "") throw NotFound(name)
     if (name.size > 5) throw TooBig(name.size)
     return name.size
 }
 
-fun twice(name: String): Int throws TooBig, NotFound, String {
+function twice(name: String): Int throws TooBig, NotFound, String {
     if (name == "x") throw "no x"
     return try find(name) * 2
 }
 
-fun show(name: String) {
+function show(name: String) {
     try {
         println(twice(name))
     } catch (e: NotFound) {
@@ -42,23 +42,23 @@ class Point(val x: Int, val y: Int) {
 
 interface Shape {
     val name: String
-    fun area(): Float
-    fun scaled(by: Float): Float { return area() * by }
+    function area(): Float
+    function scaled(by: Float): Float { return area() * by }
 
     static val SIDES = 4
-    static fun unit(): Shape = Square(1.0)
+    static function unit(): Shape = Square(1.0)
 }
 
 class Square(val side: Float) : Shape {
     override val name: String get() = "square"
-    override fun area(): Float = side * side
+    override function area(): Float = side * side
 }
 
 class Loud(val inner: Square) : Shape by inner {
     override val name: String get() = "LOUD " + inner.name
 }
 
-fun numbers(upTo: Int): Channel<Int> {
+function numbers(upTo: Int): Channel<Int> {
     var a = 1
     while (a < upTo) {
         yield a
@@ -67,7 +67,7 @@ fun numbers(upTo: Int): Channel<Int> {
 }
 
 
-fun main() {
+function main() {
     show("abc")
     show("")
     show("abcdefgh")
@@ -85,7 +85,7 @@ fun main() {
     val s = object : Shape {
         val twice = k * 2.0
         override val name: String get() = "nameless"
-        override fun area(): Float {
+        override function area(): Float {
             if (k > 100.0) return 0.0
             return twice
         }
