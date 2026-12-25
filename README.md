@@ -94,6 +94,9 @@ assistant (Claude), directed by one person. The limits we know of are at the end
 
 ## Work on it
 
+`cargo build --release` makes the compiler, which has no dependencies.
+[notes](notes/) has two small tools that look for crashes.
+
 ## License
 
 [MIT](LICENSE)
