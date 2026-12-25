@@ -19,6 +19,9 @@ class Queue<T>() {
         return front.removeLast()
     }
 
+    /// Takes the first item out, as `poll` does. Where nothing else fits, an empty queue stops the program.
+    mutate function pop(): T? = poll()
+
     /// Look at the item that comes next.
     function peek(): T? = front.last() ?: back.first()
 
@@ -298,6 +301,11 @@ class SortedMap<K: Comparable, V>() {
 
     /// Copies of all values, in the order of their keys.
     function values(): List<V> = items.clone()
+
+    /// Does something with every key and its value, in order.
+    function forEach(work: (K, V) -> Unit) {
+        for (i in names.indices) work(names[i], items[i])
+    }
 
     /// Pairs of a key and its value, in order.
     function toList(): List<(K, V)> = names.zip(items)

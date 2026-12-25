@@ -294,6 +294,8 @@ pub struct Fun {
     pub protected: bool,
     /// `val area: Float get() = ...`: used without parentheses.
     pub getter: bool,
+    /// Every `return` in it gives `this`.
+    pub fluent: bool,
     /// The body is in another language.
     pub native: bool,
     /// `@Deprecated("use that instead")`
@@ -313,6 +315,7 @@ impl Fun {
             recv: None,
             self_mode: Mode::Read,
             is_static: false,
+            fluent: false,
             is_override: false,
             is_abstract: false,
             is_final: false,
@@ -398,6 +401,8 @@ pub struct Interface {
 
 #[derive(Clone, Debug)]
 pub struct Global {
+    /// `static var`: inside it is a `Shared`.
+    pub changes: bool,
     pub name: Name,
     pub ty: Option<Type>,
     pub init: Expr,
@@ -419,6 +424,12 @@ pub struct Module {
     pub interfaces: Vec<Interface>,
     pub globals: Vec<Global>,
     pub said: Vec<Said>,
+    /// Names after `final List<Int>`: the list may change, but not become another one.
+    pub finals: Vec<Span>,
+    /// Changing values of an object without a class.
+    pub autos: Vec<Span>,
+    /// `new Dog[5]`, which is full of `null`.
+    pub nulls: Vec<Span>,
 }
 
 /// A name in a constructor as in Java, for editors: the constructor itself does not

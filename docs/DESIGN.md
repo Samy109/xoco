@@ -1,20 +1,21 @@
-# Xoco language design (v0.1)
+# Xoco language design (v1.0)
 
-Four goals, and what each one means concretely:
+The goals, and what each one means concretely:
 
 | Goal | What it means in Xoco |
 |---|---|
-| Rust's compiler intelligence and safety | Single ownership, move checking, exclusive mutation, no null dereferences, exhaustive `when`, checked errors, checked arithmetic, errors that suggest the fix |
-| Java's structure | Braces, classes with inheritance, `abstract`, `final`, interfaces, enums, `private` / `protected`, `static`, overloading, `throws` / `try` / `catch` / `finally` |
-| Python's efficiency | Little ceremony: scripts without `main`, comprehensions, slices, tuples, no semicolons |
-| Kotlin's sugar | `val` / `var`, `?.`, `?:`, `!!`, smart casts, templates, trailing lambdas, data classes, `sealed`, `object`, properties, `infix`, extension functions, named and default arguments |
+| Efficiency of C | A native program, compiled ahead of time, without a garbage collector or a virtual machine |
+| Classes of C++ | Classes with inheritance and generics that cost nothing while the program runs, own `+` and `[]`, objects that clean up when they go |
+| Structure of Java | Braces, `abstract`, `final`, interfaces, enums, `private` / `protected`, `static`, overloading, `throws` / `try` / `catch` / `finally`, and Java's own spelling where you like it |
+| Simplicity of Python | Little ceremony: scripts without `main`, comprehensions, slices, tuples, no semicolons |
+| Protection of Rust | Single ownership, move checking, exclusive mutation, no null dereferences, exhaustive `when`, checked errors, checked arithmetic, no data races, errors that suggest the fix |
 
-**When two of the four disagree, Java wins.** So classes are open unless they are `final`,
+On top there is some sugar from Kotlin: `val` / `var`, `?.`, `?:`, `!!`, smart casts, templates, trailing
+lambdas, data classes, `sealed`, `object`, properties, extension functions, named and default arguments.
+
+**When two of them disagree, Java decides how it is written, and Rust what is allowed.** So classes are open unless they are `final`,
 `private` works as in Java, and a class has one parent and many interfaces. The one exception is
 garbage collection, which Xoco does not have.
-
-"Efficiency of Python" is read as *efficiency of writing*. For running speed, Xoco
-compiles to a native executable.
 
 ## 1. The central idea: ownership without lifetimes
 
@@ -81,7 +82,8 @@ every way out, including `return`, `break` and `continue`. `try (val f = open())
 `f.close()` at the end. A function names one error type; to throw several kinds, give them a common
 parent class or interface.
 
-Calling a throwing function outside `try` is a compile error. There are no unchecked
+In a function that says `throws`, and in a `test`, a call that can fail needs no `try`: the error is
+passed up, as in Java. Anywhere else, calling one outside `try` is a compile error. There are no unchecked
 exceptions. Bugs (index out of range, overflow, `!!` on null) stop the program and report the
 Xoco source line.
 
@@ -134,6 +136,10 @@ These are other spellings, so the checks are the same for both.
   `UnsupportedOperationException` are ordinary classes, there for every file that names one. All of them
   have to be caught or declared.
 - `import java.util.List;` and `package a.b;` are read and do nothing.
+- `Iterator`, `Iterable`, `Scanner`, `BufferedReader`, `Files`, `Thread`, `ExecutorService`, `AtomicInteger`,
+  `ConcurrentHashMap`, `ReentrantLock`, `BlockingQueue` and `Random` are written in Xoco, and come along with
+  their names. `synchronized` is a lock that belongs to the object or class.
+- A parameter that is a number or text can get a new value inside the function: that is its own copy.
 
 ### Classes
 
@@ -152,8 +158,9 @@ These are other spellings, so the checks are the same for both.
 - Other constructors are `constructor(...) : this(...)`, with a body if you like. Either can be `private`.
 - Functions, methods and constructors can be overloaded. The version that fits the argument types
   most exactly is chosen, and a tie is an error.
-- `static` values are constants shared by all. `object` is a class with one value. Neither can
-  change while the program runs, because two tasks could reach them; use `Shared` for that.
+- `static` values are shared by all. One that changes is a `Shared` inside: reading takes a copy, and a
+  change happens behind the lock, so two tasks cannot trip over it. `made++` is one step.
+  `object` is a class with one value, which cannot change.
 - Nested classes, enums and interfaces are named `Outer.Inner`. They do not see an outer object.
 - An `inner class` does: `house.Room(12)` keeps a **copy** of `house`, reachable by its names or as
   `House.this`. Java keeps a second name for the same object instead, which is what makes data races
@@ -204,8 +211,19 @@ Deadlocks and reference cycles between `Shared` values are still possible, as th
 ## 7. Files and libraries
 
 `import a.b` loads `a/b.xoco`, next to the importing file or next to the main program, or a library
-from the folder `libraries`. `collections` and `time` come with Xoco, unless a file of yours has that name. Libraries can be made of Rust, C, C++ or Xoco: see [LIBRARIES.md](LIBRARIES.md). Names are
+from the folder `libraries`. `collections`, `time` and `ui` come with Xoco, unless a file of yours has that name. Libraries can be made of Rust, C, C++ or Xoco: see [LIBRARIES.md](LIBRARIES.md). Names are
 looked up per file. `private` hides a name from other files, and `b.name` says which one is meant.
+
+### Windows, drawings and 3D
+
+`ui` needs nothing but a browser that is there already: Edge, Chrome or the usual one of the system. The
+program itself serves one page, only to this computer and only with a random key in the address, shown as a
+window without the buttons of a browser. 2D uses the browser's canvas and 3D its WebGL 2, so the graphics card
+does the work. The two talk over one line; a picture is sent only when the last one was drawn.
+
+`Window`, `Canvas`, `World` and `Shape` are handles, like `Shared`: they can be copied, given to tasks, and
+used without `mutate`. With `XOCO_WINDOW=off`, and in tests, no window opens and `press` plays the person;
+with `XOCO_WINDOW=address` the program only prints where the page is.
 
 ## 8. Compiler pipeline
 
@@ -248,19 +266,23 @@ of an index are made once and not in every round.
 
 ## 9. Not included
 
-Left out because they clash with one of the four goals:
+Left out because they clash with one of the goals:
 
 - Garbage collection, and with it several names for one changeable object. Use `Shared`.
 - Values whose type changes while the program runs (Python), against Rust's and Java's checking.
 - More than one parent class (Python): Java allows one, and many interfaces.
 - Reflection, and changing classes while the program runs.
 - Lifetimes, `unsafe` and macros (Rust), against "so easy a kid could do it".
-- Changeable `static` values (Java), because tasks could trip over each other.
 - `null` in a type that does not say `?` (Java).
 - Borrowed values stored in variables or fields, on purpose: that is what would need lifetimes.
 
-What 0.1.0 is honest about:
+Java things that are not there: `Object`, `wait` / `notify`, `CompletableFuture`, `BigInteger`, `BigDecimal`,
+and regular expressions (`xoco add regex`). Printing a list shows its texts with quotes.
 
+What 1.0.0 is honest about:
+
+- Windows are drawn by a browser. A game with thousands of moving things is fine, a big commercial 3D game is not
+  what this is for.
 - Building a program needs the Rust compiler, and a first run takes about half a second or more.
 - The compiler is tested on Windows, Linux and macOS, but the IDE has mostly been used on Windows.
 - Libraries whose functions depend on Rust's type parameters or macros (`serde`, `tokio`) need a few

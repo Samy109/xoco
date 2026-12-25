@@ -55,6 +55,8 @@ struct Uses {
 }
 
 /// What the program is made for.
+const UI: &str = include_str!("../runtime/ui.rs");
+const WINDOW: &str = include_str!("../runtime/window.html");
 const BRIDGE: &str = include_str!("../runtime/bridge.rs");
 
 #[derive(Default)]
@@ -100,7 +102,8 @@ pub fn generate(p: &Program, files: &[SourceFile], runtime: &str, copied: &Copie
                 continue;
             }
             if f.span.file == 1 {
-                write!(tests, "({:?}, {}, {}), ", &f.name[5..], g.loc(f.span), g.fn_name(i)).unwrap();
+                let run = if f.throws.is_some() { format!("|| {{ if let Err(e) = {}() {{ rt::main_failed(&e); }} }}", g.fn_name(i)) } else { g.fn_name(i) };
+                write!(tests, "({:?}, {}, {run}), ", &f.name[5..], g.loc(f.span)).unwrap();
             }
         }
         if (f.body.is_some() || f.ast.as_ref().is_some_and(|a| a.native) || f.ast.as_ref().is_some_and(|a| a.is_abstract)) && !matches!(f.owner, Owner::Iface(_)) || p.open(i) {
@@ -130,7 +133,9 @@ pub fn generate(p: &Program, files: &[SourceFile], runtime: &str, copied: &Copie
         natives.iter().for_each(|n| out += &n.1);
         out += &g.libraries((!how.all).then_some(&kept));
     }
-    writeln!(out, "mod rt {{\n{runtime}\n{bridge}\n}}").unwrap();
+    // Windows, drawings and 3D worlds: only for programs that use them.
+    let ui = if out.contains("rt::fn_x_ui") { format!("{UI}\nstatic UI_PAGE: &str = r####\"{WINDOW}\"####;") } else { String::new() };
+    writeln!(out, "mod rt {{\n{runtime}\n{bridge}\n{ui}\n}}").unwrap();
     out
 }
 
@@ -973,6 +978,18 @@ impl Gen<'_> {
     }
 
     /// `&T` with the full stored type.
+    /// What `n = small ? n.left : n.right;` points at from now on
+    fn pointed(&mut self, e: &HExpr) -> String {
+        match &e.kind {
+            HK::Null => "&None".into(),
+            HK::If(c, a, Some(b)) => {
+                let (c, a, b) = (self.val(c), self.pointed(a), self.pointed(b));
+                format!("(if {c} {{ {a} }} else {{ {b} }})")
+            }
+            HK::Block(_, Some(e)) => self.pointed(e),
+            _ => self.full_ref(e),
+        }
+    }
     fn full_ref(&mut self, e: &HExpr) -> String {
         if let HK::Upcast(b) = &e.kind {
             if b.is_place() {
@@ -1977,12 +1994,29 @@ impl Gen<'_> {
     fn stmt(&mut self, s: &HStmt) -> String {
         match s {
             HStmt::Let(id, e) if matches!(e.kind, HK::Later) => format!("let mut {}: {};", self.local(*id), self.ty(&self.p.locals[*id].ty)),
+            HStmt::Let(id, e) if self.repr(*id) == Repr::Ref => format!("let mut {}: {} = {};", self.local(*id), self.ref_ty(&self.p.locals[*id].ty, ""), self.full_ref(e)),
+            HStmt::Assign { target: HExpr { kind: HK::Var { id, .. }, .. }, value, .. } if self.repr(*id) == Repr::Ref => {
+                let v = self.pointed(value);
+                format!("{} = {v};", self.local(*id))
+            }
             HStmt::Let(id, e) => format!("let mut {}: {} = {};", self.local(*id), self.ty(&self.p.locals[*id].ty), self.val(e)),
             HStmt::LetTuple(ids, e) => {
                 let names: Vec<String> = ids.iter().map(|i| format!("mut {}", self.local(*i))).collect();
                 format!("let ({},): {} = {};", names.join(", "), self.ty(&e.ty), self.val(e))
             }
             HStmt::Expr(e) => self.stmt_expr(e),
+            // `s = s + a + b` grows `s` where it is.
+            HStmt::Assign { target, op: None, value, .. } if target.ty == Ty::Str && grows(target, value).is_some() => {
+                let (mut lets, mut adds) = (String::new(), String::new());
+                for e in grows(target, value).unwrap() {
+                    let t = self.tmp();
+                    lets += &format!("let {t}: rt::XStr = {}; ", self.val(e));
+                    adds += &format!("rt::str_push(r, &{t}); ");
+                }
+                let mut pre = String::new();
+                let r = self.mut_ref(target, true, &mut pre);
+                format!("{{ {lets}{pre}let r = {r}; {adds}}}")
+            }
             HStmt::Assign { target, op, value, span } => {
                 let (t, mut pre) = (self.tmp(), String::new());
                 let v = self.val(value);
@@ -1996,7 +2030,7 @@ impl Gen<'_> {
                         let r = self.mut_ref(target, true, &mut pre);
                         let loc = self.loc(*span);
                         let x = match (op, &target.ty) {
-                            (_, Ty::Str) => format!("rt::str_add(&*r, &{t})"),
+                            (_, Ty::Str) => return format!("{head}{pre}rt::str_push({r}, &{t}); }}"),
                             (BinOp::Shl | BinOp::Shr | BinOp::Ushr, _) => format!("rt::{}(*r, {t}, {loc})", shift(*op)),
                             (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, Ty::Int) => format!("rt::{}(*r, {t}, {loc})", ["add", "sub", "mul", "div", "rem"][*op as usize]),
                             _ => format!("*r {} {t}", crate::check::symbol(*op)),
@@ -2149,4 +2183,19 @@ fn shift(op: BinOp) -> &'static str {
 /// Fields that nobody wrote, so a printed object does not show them.
 fn hidden(name: &str) -> bool {
     name == "$outer" || name.starts_with("$code") || name.starts_with(crate::parser::HELD)
+}
+
+/// The parts that `s = s + a + b` puts behind `s`.
+fn grows<'a>(target: &HExpr, value: &'a HExpr) -> Option<Vec<&'a HExpr>> {
+    let HK::Var { id, .. } = &target.kind else { return None };
+    let (mut e, mut parts) = (value, vec![]);
+    while let HK::Bin(BinOp::Add, a, b) = &e.kind {
+        if e.ty != Ty::Str {
+            return None;
+        }
+        parts.push(&**b);
+        e = a;
+    }
+    parts.reverse();
+    (!parts.is_empty() && matches!(&e.kind, HK::Var { id: x, .. } if x == id)).then_some(parts)
 }

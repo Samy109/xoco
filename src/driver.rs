@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 pub const PRELUDE: &str = include_str!("../runtime/prelude.xoco");
 /// Modules that come with Xoco: `import time` finds them if there is no file with that name.
-pub const MODULES: &[(&str, &str)] = &[("collections", include_str!("../runtime/collections.xoco")), ("exceptions", include_str!("../runtime/exceptions.xoco")), ("time", include_str!("../runtime/time.xoco"))];
+pub const MODULES: &[(&str, &str)] = &[("collections", include_str!("../runtime/collections.xoco")), ("exceptions", include_str!("../runtime/exceptions.xoco")), ("time", include_str!("../runtime/time.xoco")), ("java", include_str!("../runtime/java.xoco")), ("ui", include_str!("../runtime/ui.xoco"))];
 /// Their files are only called this; they are inside the compiler.
 pub const OWN: &str = "<xoco>";
 const RUNTIME: &str = include_str!("../runtime/rt.rs");
@@ -148,15 +148,24 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         "Exception", "RuntimeException", "IllegalArgumentException", "IllegalStateException", "UnsupportedOperationException", "NumberFormatException", "ArithmeticException",
         "IndexOutOfBoundsException", "NoSuchElementException", "IOException", "FileNotFoundException",
     ];
-    const KEPT: &[&str] = &["TreeMap", "TreeSet", "ArrayDeque", "Deque"];
-    const LINES: &[&str] = &["Queue", "Stack", "PriorityQueue"];
-    for (file, all, more) in [("exceptions", ERRORS, &[][..]), ("collections", KEPT, LINES)] {
+    // Each stands for itself: a program with its own `Random` still gets the `Scanner`.
+    const JAVA: &[&str] = &[
+        "Iterator", "Iterable", "hasNext", "InputStreamReader", "FileReader", "BufferedReader", "Scanner", "Thread", "ExecutorService", "Executors", "AtomicInteger", "AtomicLong",
+        "AtomicBoolean", "ConcurrentHashMap", "ReentrantLock", "Random", "iterator", "LinkedBlockingQueue", "ArrayBlockingQueue", "BlockingQueue", "Files", "Path", "Paths", "File", "FileWriter", "BufferedWriter", "PrintWriter",
+    ];
+    const KEPT: &[&str] = &["TreeMap", "TreeSet", "ArrayDeque", "Deque", "Queue", "Stack", "PriorityQueue"];
+    // Under the names that Java has for them
+    const TIME: &[&str] = &["LocalDate", "LocalDateTime"];
+    for (file, all, more) in [("java", JAVA, &[][..]), ("exceptions", ERRORS, &[][..]), ("collections", KEPT, &[]), ("time", TIME, &[])] {
         let named = |t: &lexer::Token, all: &[&str]| matches!(&t.tok, lexer::Tok::Ident(n) if all.contains(&n.as_str()));
         let made = |w: &[lexer::Token]| matches!(w[0].tok, lexer::Tok::Kw("class" | "enum" | "interface" | "type")) || matches!(&w[0].tok, lexer::Tok::Ident(n) if n == "record");
         let at = Path::new(OWN).join(format!("{file}.xoco"));
         let there = paths.get(&real(&at)).copied();
         let own_ones = texts.iter().any(|(id, ts, _)| Some(*id) != there && ts.windows(2).any(|w| made(w) && (named(&w[1], all) || named(&w[1], more))));
-        let using = |ts: &[lexer::Token]| ts.iter().any(|t| named(t, all)) || parser::uses_java_util(ts) && ts.iter().any(|t| named(t, more));
+        let taken = |t: &lexer::Token| texts.iter().any(|(id, ts, _)| Some(*id) != there && ts.windows(2).any(|w| made(w) && w[1].tok == t.tok));
+        let alone = ["java", "collections"].contains(&file);
+        let own_ones = own_ones && !alone;
+        let using = |ts: &[lexer::Token]| ts.iter().any(|t| named(t, all) && (!alone || !taken(t))) || parser::uses_java_util(ts) && ts.iter().any(|t| named(t, more));
         let using: Vec<u16> = texts.iter().filter(|(id, ts, _)| Some(*id) != there && using(ts)).map(|x| x.0).collect();
         if own_ones || using.is_empty() {
             continue;
@@ -231,7 +240,7 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
             }
             if !l.used {
                 out.diags.push(Diag::warning("unused", l.span, format!("`{}` is never used", l.name)).help(format!("remove it, or call it `_{}` to keep it", l.name)));
-            } else if l.mutable && !mutated.contains(&i) && !typed_first(&out.files[l.span.file as usize].text, l.span.lo as usize) {
+            } else if l.mutable && !mutated.contains(&i) && !out.cx.p.finals.contains(&l.span) && !typed_first(&out.files[l.span.file as usize].text, l.span.lo as usize) {
                 out.diags.push(Diag::warning("needless-var", l.span, format!("`{}` never changes", l.name)).help("declare it with `val`"));
             }
         }

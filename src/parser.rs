@@ -34,10 +34,16 @@ pub struct Parser {
     bare: bool,
     /// The classes around this one, with their type parameters.
     outers: Vec<Option<(Name, Vec<TParam>)>>,
+    /// What stands behind `instanceof` with parentheses.
+    shapes: Vec<Option<Pattern>>,
     /// Where the name is that has its type in front.
     name_at: usize,
     /// The other variables of `var a = 1, b = 2`.
     more: Vec<Stmt>,
+    /// Variables that have to be there before the statement that is being read.
+    ahead: Vec<Stmt>,
+    /// Where the condition of an `if` starts.
+    asked: Option<u32>,
     /// Fields marked with `late`.
     late: Vec<String>,
     /// In front of the `->` of a case, so `x -> 1` is not a lambda here.
@@ -122,7 +128,7 @@ const DECL: &[&str] = &["fun", "class", "enum", "interface", "private", "mut", "
 
 fn parser(toks: Vec<Token>, infix: Rc<HashSet<String>>) -> Parser {
     let typing = toks.iter().any(|t| matches!(&t.tok, Tok::Ident(n) if n.ends_with(crate::check::HOLE)));
-    Parser { typing, toks, pos: 0, depth: 0, level: 0, tall: 0, infix, kept: None, made: vec![], types: Module::default(), old: HashMap::new(), yields: vec![], nameless: 0, bare: false, outers: vec![], name_at: 0, more: vec![], late: vec![], arm: false, alias: vec![], exits: vec![], marks: vec![], streams: vec![], named: vec![], ctors: vec![] }
+    Parser { shapes: vec![], typing, toks, pos: 0, depth: 0, level: 0, tall: 0, infix, kept: None, made: vec![], types: Module::default(), old: HashMap::new(), yields: vec![], nameless: 0, bare: false, outers: vec![], name_at: 0, more: vec![], ahead: vec![], asked: None, late: vec![], arm: false, alias: vec![], exits: vec![], marks: vec![], streams: vec![], named: vec![], ctors: vec![] }
 }
 
 /// Take out the annotations, and remember what they belong to.
@@ -225,10 +231,36 @@ pub fn imports(toks: &[Token]) -> Vec<Vec<Name>> {
 }
 
 pub fn parse(toks: Vec<Token>, infix: Rc<HashSet<String>>) -> Res<Module> {
-    let (toks, old) = notes(toks)?;
+    let (mut toks, old) = notes(toks)?;
+    // `Greeter.super.greet()`
+    while let Some(i) = toks.windows(4).position(|w| matches!((&w[0].tok, &w[1].tok, &w[2].tok, &w[3].tok), (Tok::Ident(t), Tok::Sym("."), Tok::Ident(s), Tok::Sym(".")) if s == "super" && upper(t))) {
+        toks.drain(i..i + 2);
+    }
+    // `T val;` and `int when = 5;`: words of Xoco that Java has as names
+    for word in ["val", "own", "when", "fun", "mut"] {
+        let typed = |w: &[Token]| matches!(&w[0].tok, Tok::Ident(t) if SIMPLE.iter().any(|s| s.0 == t) || upper(t)) && w[1].tok == Tok::Kw(word) && matches!(w[2].tok, Tok::Sym(";" | "=" | "," | ")"));
+        if toks.windows(3).any(typed) {
+            for i in 0..toks.len() - 1 {
+                if toks[i].tok == Tok::Kw(word) && !matches!(toks[i + 1].tok, Tok::Ident(_)) && (word != "val" || toks[i + 1].tok != Tok::Sym("(")) {
+                    toks[i].tok = Tok::Ident(lexer::spelled(word).into());
+                }
+            }
+        }
+    }
+    // `Scanner in = new Scanner(System.in);`
+    if toks.windows(3).any(|w| matches!(w[0].tok, Tok::Ident(_) | Tok::Sym(">" | "]" | "?")) && w[1].tok == Tok::Kw("in") && w[2].tok == Tok::Sym("=")) {
+        for i in 1..toks.len() {
+            if toks[i - 1].tok == Tok::Kw("in") && matches!(toks[i].tok, Tok::Sym("." | "=" | ")" | "," | ";")) {
+                toks[i - 1].tok = Tok::Ident("in".into());
+            }
+        }
+    }
     let mut p = parser(toks, infix);
     p.old = old;
     let m = p.module()?;
+    if let Some(p) = p.shapes.iter().flatten().next() {
+        return Err(Diag::error("syntax", p.span, "a pattern with parentheses belongs directly in an `if`").help("write `if (x instanceof Square(double side)) { ... }`, or use a `switch`"));
+    }
     match p.old.values().next() {
         Some((_, at)) => Err(Diag::error("syntax", *at, "`@Deprecated` belongs in front of a function")),
         None => Ok(m),
@@ -340,6 +372,116 @@ fn spoken(toks: &[Token], params: &[String], fields: &[String], out: &mut Vec<(S
 }
 
 /// Give one name another one, also inside text.
+/// `PLUS { int apply(int a, int b) { return a + b; } }`: one function asks which constant it is.
+fn each_its_own(name: &Name, variants: &[Variant], own: Vec<(Name, Fun)>, methods: &mut Vec<Fun>) -> Res<()> {
+    let mut names: Vec<String> = vec![];
+    for n in methods.iter().filter(|m| m.is_abstract).chain(own.iter().map(|o| &o.1)).map(|m| &m.name.s) {
+        if !names.contains(n) {
+            names.push(n.clone());
+        }
+    }
+    let mut own: Vec<(Name, Option<Fun>)> = own.into_iter().map(|o| (o.0, Some(o.1))).collect();
+    for n in names {
+        let base = methods.iter().position(|m| m.name.s == n).map(|i| methods.remove(i));
+        let first = own.iter().find_map(|o| o.1.as_ref().filter(|f| f.name.s == n));
+        let Some(mut whole) = base.clone().or(first.cloned()) else { unreachable!() };
+        let span = whole.name.span;
+        let ex = |kind| Expr { kind, span };
+        let ask = |to: String, f: &Fun| {
+            let args = f.params.iter().map(|p| Arg { name: None, mode: p.mode, span, expr: ex(EK::Name(p.name.s.clone())) }).collect();
+            let call = ex(EK::Call { callee: Box::new(ex(EK::Field { obj: Box::new(ex(EK::This)), name: Name { s: to, span }, safe: false })), targs: vec![], args });
+            if f.throws.is_some() { ex(EK::Try(Box::new(call))) } else { call }
+        };
+        let mut arms = vec![];
+        for v in variants {
+            let hit = own.iter_mut().find(|o| o.0.s == v.name.s && o.1.as_ref().is_some_and(|f| f.name.s == n)).and_then(|o| o.1.take());
+            let Some(mut f) = hit else {
+                if base.as_ref().is_none_or(|b| b.is_abstract) {
+                    return Err(Diag::error("missing-method", v.name.span, format!("`{}` has no `{n}`", v.name.s)).help(format!("give it one: `{} {{ ... }}`, or write one for all of `{}`", v.name.s, name.s)));
+                }
+                continue;
+            };
+            if f.params.len() != whole.params.len() {
+                return Err(Diag::error("argument-count", f.name.span, format!("this `{n}` does not take the same as the others")));
+            }
+            f.name.s = format!("${}${n}", v.name.s);
+            (f.private, f.is_override) = (true, false);
+            f.throws = f.throws.or(whole.throws.clone());
+            arms.push(Arm { pats: vec![Pattern { kind: PK::Name(vec![v.name.clone()], None), span }], guard: None, body: ask(f.name.s.clone(), &whole), span });
+            methods.push(f);
+        }
+        if let Some(mut b) = base.filter(|b| !b.is_abstract) {
+            if arms.len() < variants.len() {
+                b.name.s = format!("$rest${n}");
+                (b.private, b.is_override) = (true, false);
+                arms.push(Arm { pats: vec![Pattern { kind: PK::Wild, span }], guard: None, body: ask(b.name.s.clone(), &whole), span });
+                methods.push(b);
+            }
+        }
+        let when = ex(EK::When { mode: Mode::Read, subject: Some(Box::new(ex(EK::This))), arms });
+        whole.is_abstract = false;
+        whole.body = match whole.ret {
+            Some(_) => FnBody::Expr(when),
+            None => FnBody::Block(Block { stmts: vec![Stmt { kind: SK::Expr(when), span }], span }),
+        };
+        methods.push(whole);
+    }
+    Ok(())
+}
+/// Collections that start empty.
+const MADE: [&str; 9] = ["List", "Map", "Set", "ArrayList", "HashMap", "HashSet", "TreeMap", "TreeSet", "PriorityQueue"];
+/// Nothing inside of these can change.
+fn solid(t: &Type) -> bool {
+    match &t.kind {
+        TypeKind::Named(n, _) => ["Int", "Float", "Bool", "Char", "String"].contains(&n.as_str()),
+        TypeKind::Nullable(t) => solid(t),
+        _ => false,
+    }
+}
+/// `Map<String, Integer> ages = new TreeMap<>()` is a `TreeMap`.
+fn nearer(mut ty: Option<Type>, init: &Expr) -> Option<Type> {
+    if let (Some(Type { kind: TypeKind::Named(n, _), .. }), EK::Call { callee, .. }) = (&mut ty, &init.kind) {
+        if let EK::Name(made) = &callee.kind {
+            let fits = match n.as_str() {
+                "Map" | "SortedMap" | "NavigableMap" => made == "TreeMap",
+                "Set" | "SortedSet" | "NavigableSet" => made == "TreeSet",
+                "Queue" => made == "PriorityQueue",
+                _ => false,
+            };
+            if fits {
+                *n = made.clone();
+            }
+        }
+    }
+    ty
+}
+fn interrupted(t: &Type) -> bool {
+    matches!(&t.kind, TypeKind::Named(n, a) if (n == "InterruptedException" || n == "ExecutionException") && a.is_empty())
+}
+/// `synchronized (key) { body }`
+fn locked(key: &str, body: Expr) -> EK {
+    let span = body.span;
+    let ask = |f: &str| {
+        let callee = Box::new(Expr { kind: EK::Name(f.into()), span });
+        let key = Expr { kind: EK::Str(key.into()), span };
+        Stmt { span, kind: SK::Expr(Expr { span, kind: EK::Call { callee, targs: vec![], args: vec![crate::java::arg(key, Mode::Read)] } }) }
+    };
+    let held = EK::Finally { body: Box::new(body), cleanup: Block { stmts: vec![ask("$leave")], span } };
+    EK::Block(Block { stmts: vec![ask("$enter"), Stmt { span, kind: SK::Expr(Expr { kind: held, span }) }], span })
+}
+/// `(line = in.readLine())`, as `unary` makes it
+fn gives_value(stmts: &[Stmt]) -> bool {
+    matches!(stmts, [Stmt { kind: SK::Assign { target, op: None, .. }, .. }, Stmt { kind: SK::Expr(e), .. }] if matches!((&target.kind, &e.kind), (EK::Name(a), EK::Name(b)) if a == b) && target.span == e.span)
+}
+/// Does something in there give `n` another value?
+fn sets(toks: &[Token], n: &str) -> bool {
+    (0..toks.len()).any(|i| {
+        let before = i.checked_sub(1).map(|k| &toks[k].tok);
+        matches!(&toks[i].tok, Tok::Ident(s) if s == n)
+            && !matches!(before, Some(Tok::Sym("." | "?.")))
+            && (matches!(before, Some(Tok::Sym("++" | "--"))) || matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym("=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | "++" | "--"))) && !matches!(before, Some(Tok::Sym("(" | ","))))
+    })
+}
 fn renamed(toks: &mut [Token], from: &str, to: &str) {
     for i in 0..toks.len() {
         let member = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("." | "?."));
@@ -525,6 +667,8 @@ struct Mods {
     late: bool,
     /// `@timed` in front of a function: what it goes through.
     around: Vec<Expr>,
+    /// `synchronized`
+    locked: bool,
 }
 
 enum Member {
@@ -759,6 +903,17 @@ impl Parser {
     }
     fn expect(&mut self, s: &str) -> Res<Span> {
         if self.is(s) { Ok(self.bump().span) } else { self.fail(&format!("`{}`", lexer::spelled(s))) }
+    }
+    /// `System.in`, and `Day.class`, which only an `EnumMap` wants to know
+    fn after_dot(&mut self) -> Res<Name> {
+        let system = self.pos > 1 && matches!(&self.toks[self.pos - 2].tok, Tok::Ident(s) if s == "System");
+        if system && self.is("in") {
+            return Ok(Name { s: "in".into(), span: self.bump().span });
+        }
+        if self.is("class") {
+            return Ok(Name { s: "$class".into(), span: self.bump().span });
+        }
+        self.name("a field or method name")
     }
     fn name(&mut self, what: &str) -> Res<Name> {
         match self.tok().clone() {
@@ -1049,6 +1204,9 @@ impl Parser {
         m.enums = std::mem::take(&mut self.types.enums);
         m.interfaces = std::mem::take(&mut self.types.interfaces);
         m.said = std::mem::take(&mut self.types.said);
+        m.finals = std::mem::take(&mut self.types.finals);
+        m.autos = std::mem::take(&mut self.types.autos);
+        m.nulls = std::mem::take(&mut self.types.nulls);
         if let Some(f) = m.funs.iter_mut().find(|f| f.name.s == "main" && f.recv.is_none()) {
             takes_args(f);
         } else if script.is_empty() || only_vals {
@@ -1077,7 +1235,7 @@ impl Parser {
                     return Err(Diag::error("syntax", s.span, "a constant needs its value right away").help("add `= ...`"));
                 }
                 if let SK::Let { pat: Pat::Name(name), ty, init, .. } = s.kind {
-                    m.globals.push(Global { name, ty, init });
+                    m.globals.push(Global { changes: false, name, ty, init });
                 }
             }
         } else if has_main {
@@ -1115,7 +1273,7 @@ impl Parser {
             }
             for i in taken.into_iter().rev() {
                 if let Some(Stmt { kind: SK::Let { pat: Pat::Name(name), ty, init, .. }, .. }) = all[i].take() {
-                    m.globals.push(Global { name, ty, init });
+                    m.globals.push(Global { changes: false, name, ty, init });
                 }
             }
             rest.extend(all.into_iter().flatten());
@@ -1141,6 +1299,41 @@ impl Parser {
             }
             Ok(TParam { name, bounds })
         })
+        .map(|ts| self.keys_of(ts))
+    }
+
+    /// `class Repo<K, V>` with a `Map<K, V>` in it: a `K` has to be able to be a key.
+    fn keys_of(&self, mut ts: Vec<TParam>) -> Vec<TParam> {
+        let (mut deep, mut n) = (0, 0);
+        loop {
+            match &self.at(n).tok {
+                Tok::Eof => break,
+                t if deep == 0 && n > 0 && self.at(n).nl && !matches!(t, Tok::Sym("{" | ":")) && !self.word_at(n, "extends") && !self.word_at(n, "implements") => break,
+                Tok::Sym("{" | "(" | "[") => deep += 1,
+                Tok::Sym("}") if deep == 1 => break,
+                Tok::Sym("}" | ")" | "]") if deep == 0 => break,
+                Tok::Sym("}" | ")" | "]") => deep -= 1,
+                Tok::Sym(";") if deep == 0 => break,
+                Tok::Ident(s) if self.is_at(n + 1, "<") => {
+                    let need = match s.as_str() {
+                        "Map" | "HashMap" | "LinkedHashMap" | "ConcurrentHashMap" | "Set" | "HashSet" | "LinkedHashSet" => Some("Hashable"),
+                        "TreeMap" | "TreeSet" | "SortedMap" | "SortedSet" | "PriorityQueue" => Some("Comparable"),
+                        _ => None,
+                    };
+                    if let (Some(need), Tok::Ident(k)) = (need, &self.at(n + 2).tok) {
+                        let span = self.at(n + 2).span;
+                        if let Some(t) = ts.iter_mut().find(|t| t.name.s == *k) {
+                            if !t.bounds.iter().any(|b| matches!(&b.kind, TypeKind::Named(n, _) if n == need)) {
+                                t.bounds.push(Type { kind: TypeKind::Named(need.into(), vec![]), span });
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            n += 1;
+        }
+        ts
     }
 
     /// Does a class, enum, interface or object start `n` tokens on? Where its name is.
@@ -1241,7 +1434,7 @@ impl Parser {
                 let span = c.name.span;
                 let ex = |kind| Expr { kind, span };
                 let init = ex(EK::Call { callee: Box::new(ex(EK::Name(c.name.s.clone()))), targs: vec![], args: vec![] });
-                c.statics.push((Global { name: Name { s: "$it".into(), span }, ty: None, init }, false, false));
+                c.statics.push((Global { changes: false, name: Name { s: "$it".into(), span }, ty: None, init }, false, false));
                 (c.object, c.private_ctor) = (true, true);
             }
             self.types.classes.push(c);
@@ -1324,7 +1517,7 @@ impl Parser {
                 }
                 Tok::Kw("fun" | "val" | "var") => return true,
                 Tok::Kw("private" | "static" | "mut" | "own") => n += 1,
-                Tok::Ident(s) if ["override", "abstract", "protected", "final", "infix", "native", "async", "public", "default", "open"].contains(&s.as_str()) => n += 1,
+                Tok::Ident(s) if ["override", "abstract", "protected", "final", "infix", "native", "async", "public", "default", "open", "synchronized", "volatile", "transient"].contains(&s.as_str()) => n += 1,
                 Tok::Ident(s) if s == "late" && (self.is_at(n + 1, "val") || self.is_at(n + 1, "var") || self.front_value(n + 1)) => n += 1,
                 _ => return self.ctor_at(n) || self.front_at(n).is_some_and(|k| self.is_at(k + 1, "(")) || self.front_value(n) || self.front_list(n),
             }
@@ -1360,6 +1553,9 @@ impl Parser {
                 Tok::Ident(s) if s == "protected" && in_type => m.protected = true,
                 Tok::Ident(s) if s == "final" && in_type && (self.is_member() || self.front_at(1).is_some()) => m.is_final = true,
                 Tok::Ident(s) if s == "late" && in_type && self.is_member() && (self.is_at(1, "val") || self.is_at(1, "var") || self.front_value(1)) => m.late = true,
+                // An object is only ever used by one thread at a time; only what is static needs a lock.
+                Tok::Ident(s) if s == "synchronized" && self.is_member() => m.locked = true,
+                Tok::Ident(s) if (s == "volatile" || s == "transient") && in_type && self.is_member() => {}
                 Tok::Ident(s) if (s == "infix" || s == "public" || in_type && (s == "default" || s == "open")) && self.is_member() => {}
                 Tok::Ident(s) if s == "native" && (self.is_member() || matches!(&self.at(1).tok, Tok::Ident(c) if c == "constructor")) => m.native = true,
                 _ => break,
@@ -1424,6 +1620,16 @@ impl Parser {
         if self.is_type() {
             self.type_decl()?;
             return Ok(Member::Type);
+        }
+        // `{ total = 0; }` runs when an object is made.
+        if self.is("{") && self.named.last().is_some_and(|n| !n.is_empty()) {
+            return Ok(Member::Init(self.within(Exit::Fun, |p| p.block())?, None));
+        }
+        // `static { ... }` runs before `main` does.
+        if self.is("static") && self.is_at(1, "{") {
+            let span = self.bump().span;
+            let b = self.within(Exit::Fun, |p| p.block())?;
+            return Ok(Member::Fun(Fun { is_static: true, ..Fun::new(Name { s: format!("$start{}", self.pos), span }, FnBody::Block(b)) }));
         }
         let lo = self.span();
         let m = self.mods(true)?;
@@ -1493,6 +1699,9 @@ impl Parser {
             return Ok(Member::Fun(getter));
         }
         let init = if self.eat("=") { Some(self.value(&ty)?) } else { None };
+        if let Some(init) = &init {
+            ty = nearer(ty, init);
+        }
         if m.late {
             if !mutable {
                 return Err(Diag::error("syntax", lo.to(name.span), "a `val` cannot be `late`, because it never changes").help(format!("write `late var {}`, or leave out `late` and give it its value in `init`", name.s)));
@@ -1502,15 +1711,41 @@ impl Parser {
             }
             self.late.push(name.s.clone());
         }
+        // `final List<Integer> xs` always is the same list, but things can be added to it.
+        let empty = init.as_ref().is_some_and(|e| match &e.kind {
+            EK::List(es) => es.is_empty(),
+            EK::Map(es) => es.is_empty(),
+            EK::Call { callee, args, .. } => args.is_empty() && matches!(&callee.kind, EK::Name(n) if MADE.contains(&n.as_str())),
+            EK::As(e, ..) => matches!(&e.kind, EK::List(es) if es.is_empty()),
+            _ => false,
+        });
+        let inside = front && m.is_final && !m.is_abstract && (!m.is_static || empty) && ty.as_ref().is_some_and(|t| !solid(t));
+        let mutable = mutable || inside;
+        if inside {
+            self.types.finals.push(name.span);
+        }
         if m.is_static {
-            if mutable {
-                return Err(Diag::error("static-var", lo.to(name.span), "a static value cannot change: every part of the program shares it")
-                    .help(format!("keep the changing part in a `Shared`: `static val {0} = Shared(0)`, and then `{0}.update {{ it + 1 }}`", name.s)));
-            }
-            let Some(init) = init else {
-                return Err(Diag::error("syntax", name.span, format!("`{}` needs a value", name.s)).help("add `= ...`"));
+            // `static int made;` starts as in Java.
+            let zero = |t: &Type| match &t.kind {
+                TypeKind::Named(n, a) if a.is_empty() => match n.as_str() {
+                    "Int" => Some(EK::Int(0)),
+                    "Float" => Some(EK::Float(0.0)),
+                    "Bool" => Some(EK::Bool(false)),
+                    _ => None,
+                },
+                TypeKind::Nullable(_) => Some(EK::Null),
+                _ => None,
             };
-            return Ok(Member::Static(Global { name, ty, init }, m.private, m.protected));
+            let span = name.span;
+            let Some(mut init) = init.or_else(|| ty.as_ref().filter(|_| mutable).and_then(zero).map(|kind| Expr { kind, span })) else {
+                return Err(Diag::error("syntax", span, format!("`{}` needs a value", name.s)).help("add `= ...`"));
+            };
+            if mutable {
+                let made = Expr { kind: EK::Name("Shared".into()), span: init.span };
+                init = Expr { span: init.span, kind: EK::Call { callee: Box::new(made), targs: ty.into_iter().collect(), args: vec![crate::java::arg(init, Mode::Read)] } };
+                return Ok(Member::Static(Global { changes: true, name, ty: None, init }, m.private, m.protected));
+            }
+            return Ok(Member::Static(Global { changes: false, name, ty, init }, m.private, m.protected));
         }
         if init.is_none() && self.word("by") && matches!(&self.at(1).tok, Tok::Ident(s) if s == "lazy") {
             let at = self.span();
@@ -1593,7 +1828,7 @@ impl Parser {
             self.ty()?;
         }
         self.expect(")")?;
-        let body = if self.eat("=") { FnBody::Expr(self.expr()?) } else { FnBody::Block(self.block()?) };
+        let body = if self.eat("=") { FnBody::Expr(self.body_expr()?) } else { FnBody::Block(self.block()?) };
         if matches!(body, FnBody::Expr(_)) {
             return Err(Diag::error("syntax", lo, "`set` does something, so it needs a block").help("write `set(value) { ... }`"));
         }
@@ -1659,6 +1894,60 @@ impl Parser {
             return Fun { params, is_static: true, private, throws, ..Fun::new(Name { s: "$new".into(), span }, FnBody::Block(Block { stmts, span })) };
         }
         Fun { params, is_static: true, private, throws, ..Fun::new(Name { s: "$new".into(), span }, FnBody::Expr(body)) }
+    }
+
+    /// `class Node { T value; }` inside of `class Line<T>` is a `Node<T>`.
+    fn share(&mut self, ts: &[TParam]) {
+        let end = self.pos + self.behind(0);
+        let mut deep = 0;
+        let mut found: Vec<(String, Vec<String>)> = vec![];
+        for i in self.pos..end {
+            match &self.toks[i].tok {
+                Tok::Sym("{") => deep += 1,
+                Tok::Sym("}") => deep -= 1,
+                Tok::Kw("class") if deep == 1 => {
+                    let Tok::Ident(n) = &self.toks[i + 1].tok else { continue };
+                    let mut k = i;
+                    while matches!(&self.toks[k - 1].tok, Tok::Kw("private" | "static")) || matches!(&self.toks[k - 1].tok, Tok::Ident(w) if ["public", "protected", "final", "inner", "abstract"].contains(&w.as_str())) {
+                        k -= 1;
+                    }
+                    let kept = self.toks[k..i].iter().any(|t| t.tok == Tok::Kw("static") || matches!(&t.tok, Tok::Ident(w) if w == "inner"));
+                    if kept || self.toks[i + 2].tok == Tok::Sym("<") {
+                        continue;
+                    }
+                    let Some(open) = (i + 2..end).find(|k| self.toks[*k].tok == Tok::Sym("{")) else { continue };
+                    let close = open + self.behind(open - self.pos).saturating_sub(open - self.pos);
+                    let says = |t: &TParam| self.toks[i + 2..close].iter().any(|x| matches!(&x.tok, Tok::Ident(w) if *w == t.name.s));
+                    let used: Vec<String> = ts.iter().filter(|t| says(t)).map(|t| t.name.s.clone()).collect();
+                    if !used.is_empty() {
+                        found.push((n.clone(), used));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        for i in (self.pos..end).rev() {
+            let Tok::Ident(n) = &self.toks[i].tok else { continue };
+            let Some((_, ts)) = found.iter().find(|f| f.0 == *n) else { continue };
+            let made = matches!(&self.toks[i - 1].tok, Tok::Ident(w) if w == "new");
+            if self.toks[i - 1].tok == Tok::Sym(".") || matches!(self.toks[i + 1].tok, Tok::Sym("<" | "." | "::")) || self.toks[i + 1].tok == Tok::Sym("(") && !made {
+                continue;
+            }
+            let at = Span { lo: self.toks[i].span.hi, ..self.toks[i].span };
+            let token = |tok| Token { tok, span: at, nl: false };
+            let mut all = vec![token(Tok::Sym("<"))];
+            for (k, t) in ts.iter().enumerate() {
+                if k > 0 {
+                    all.push(token(Tok::Sym(",")));
+                }
+                all.push(token(Tok::Ident(t.clone())));
+            }
+            all.push(token(Tok::Sym(">")));
+            self.toks.splice(i + 1..i + 1, all);
+        }
     }
 
     /// Read `Dog(String name) { ... }`, which starts at `c.pos`.
@@ -1740,6 +2029,9 @@ impl Parser {
             for s in &m.stmts {
                 let Some((f, v)) = gets(s) else { break };
                 let EK::Name(p) = &v.kind else { continue };
+                if sets(&self.toks[m.body.clone()], p) {
+                    continue;
+                }
                 let (Some(ty), Some(f)) = (m.params.iter().find(|x| x.name.s == *p).map(|p| &p.ty), c.props.iter().find(|x| x.name.s == f)) else { continue };
                 let plain = f.init.as_ref().is_none_or(|e| matches!(e.kind, EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::Char(_) | EK::Null) || matches!(&e.kind, EK::List(es) if es.is_empty()));
                 if plain && f.ty.as_ref().is_some_and(|t| t.same(ty)) && !out.iter().any(|x| x.0 == *p || x.1 == f.name.s) {
@@ -1750,6 +2042,7 @@ impl Parser {
         };
         let map = direct(&full[main].1, c);
         let body = full[main].1.body.clone();
+        let changing: Vec<bool> = full[main].1.params.iter().map(|p| sets(&self.toks[body.clone()], &p.name.s)).collect();
         let mut names: HashMap<String, String> = HashMap::new();
         for p in &full[main].1.params {
             let to = map.iter().find(|x| x.0 == p.name.s).map(|x| x.1.clone()).unwrap_or(format!("{GIVEN}{}", p.name.s));
@@ -1771,11 +2064,12 @@ impl Parser {
         });
         c.props.retain(|f| !kept.contains(&f.name.s));
         let mut known: HashSet<String> = names.values().cloned().collect();
-        let (mut rest, mut early) = (vec![], true);
+        let (mut rest, mut early, mut firsts) = (vec![], true, vec![]);
         for s in std::mem::take(&mut m.stmts) {
             if let (Some((f, v)), true) = (gets(&s), early) {
                 if let Some(at) = c.props.iter().position(|p| p.name.s == f && p.init.is_none()).filter(|_| free(v, &known)) {
                     c.props[at].init = Some(v.clone());
+                    firsts.push(f.to_string());
                     known.insert(f.to_string());
                     continue;
                 }
@@ -1785,7 +2079,7 @@ impl Parser {
         }
         // What the rest still needs is kept in a hidden field.
         let text = format!("{rest:?}");
-        for p in &full[main].1.params {
+        for (p, changing) in full[main].1.params.iter().zip(changing) {
             let n = &names[&p.name.s];
             let needed = text.contains(&format!("Name({n:?})"));
             let at = was.iter().find(|f| f.name.s == *n && kept.contains(n));
@@ -1802,13 +2096,19 @@ impl Parser {
                     }
                 }
             }
-            let hidden = Field { name: name.clone(), ty: None, mutable: false, private: true, protected: false, is_override: false, init: None, many: false };
+            let hidden = Field { name: name.clone(), ty: None, mutable: changing, private: true, protected: false, is_override: false, init: None, many: false };
             c.ctor.push(Field { name, ty: Some(p.ty.clone()), init: p.default.clone(), many: p.many, ..at.cloned().unwrap_or(hidden) });
         }
         if text.contains(&format!("Name(\"{GIVEN}")) {
             let n = rest.len();
             let again = self.read_ctor(full[main].0)?.stmts;
             rest = again[again.len() - n..].to_vec();
+            for (f, v) in again.iter().filter_map(gets) {
+                if let Some(at) = firsts.iter().position(|x| x == f) {
+                    firsts.remove(at);
+                    c.props.iter_mut().find(|p| p.name.s == f).unwrap().init = Some(v.clone());
+                }
+            }
         }
         if let Some(args) = m.up.clone() {
             match &mut c.parent {
@@ -1907,7 +2207,7 @@ impl Parser {
         self.bump();
         self.expect("(")?;
         self.expect(")")?;
-        let body = if self.eat("=") { FnBody::Expr(self.expr()?) } else { FnBody::Block(self.block()?) };
+        let body = if self.eat("=") { FnBody::Expr(self.body_expr()?) } else { FnBody::Block(self.block()?) };
         Ok(Fun { tparams, recv: Some(recv), getter: true, ret: Some(ret), ..Fun::new(name, body) })
     }
 
@@ -1921,7 +2221,9 @@ impl Parser {
         while self.eat(",") {
             all.push(self.ty()?);
         }
-        if all.len() == 1 {
+        // Waiting is never interrupted here.
+        all.retain(|t| !interrupted(t));
+        if all.len() <= 1 {
             return Ok(all.pop());
         }
         let span = all[0].span.to(all.last().unwrap().span);
@@ -1986,8 +2288,8 @@ impl Parser {
             let named = |at: Span, why: &str| Err(Diag::error("syntax", at, format!("an object without a class {why}")).help("give the class a name: `class Name : Shape { ... }`"));
             p.bare = true;
             match p.member()? {
-                Member::Fun(f) if f.is_static || !f.tparams.is_empty() || f.throws.is_some() || f.self_mode != Mode::Read || f.params.iter().any(|p| p.mode != Mode::Read || p.many || p.default.is_some()) => {
-                    named(f.name.span, "can only have plain functions, without `throws`, `mutate`, `own` or type parameters")?;
+                Member::Fun(f) if f.is_static || !f.tparams.is_empty() || f.throws.is_some() || f.self_mode == Mode::Own || f.params.iter().any(|p| p.mode != Mode::Read || p.many || p.default.is_some()) => {
+                    named(f.name.span, "can only have plain functions, without `throws`, `own` or type parameters")?;
                 }
                 Member::Fun(f) => {
                     let block = match f.body.clone() {
@@ -2013,9 +2315,16 @@ impl Parser {
                     let stmt = SK::Expr(if f.ret.is_some() { ex(EK::Return(Some(Box::new(call)))) } else { call });
                     methods.push(Fun { body: FnBody::Block(Block { span: at, stmts: vec![Stmt { span: at, kind: stmt }] }), ..f });
                 }
+                Member::Field(Field { name, ty, init: Some(init), mutable: true, .. }) => {
+                    let at = name.span;
+                    p.types.autos.push(at);
+                    let made = Expr { kind: EK::Name("Shared".into()), span: at };
+                    let init = Expr { span: at, kind: EK::Call { callee: Box::new(made), targs: ty.into_iter().collect(), args: vec![crate::java::arg(init, Mode::Read)] } };
+                    stmts.push(Stmt { span: at, kind: SK::Let { mutable: false, pat: Pat::Name(name), ty: None, init } });
+                }
                 Member::Field(f) if f.mutable => {
                     let n = f.name.s;
-                    return Err(Diag::error("syntax", f.name.span, "an object without a class cannot have a `var`").help(format!("use `val {n} = Shared(...)`, and `{n}.update {{ ... }}`, or give the class a name")));
+                    return Err(Diag::error("syntax", f.name.span, "this value needs something to start with").help(format!("give `{n}` a value to start with")));
                 }
                 Member::Field(Field { name, ty, init: Some(init), .. }) => stmts.push(Stmt { span: name.span, kind: SK::Let { mutable: false, pat: Pat::Name(name), ty, init } }),
                 Member::Field(f) => return Err(Diag::error("syntax", f.name.span, format!("`{}` needs a value", f.name.s)).help("add `= ...`")),
@@ -2066,7 +2375,7 @@ impl Parser {
         // `function first<T>(items: List<T>)`
         let tparams = if tparams.is_empty() && self.is("<") { self.tparams()? } else { tparams };
         self.expect("(")?;
-        let params = self.list(")", |p| p.param())?;
+        let mut params = self.list(")", |p| p.param())?;
         if let Some(p) = params.iter().rev().skip(1).find(|p| p.many) {
             return Err(Diag::error("syntax", p.name.span, format!("`{}` takes the rest of the values, so it has to come last", p.name.s)));
         }
@@ -2082,12 +2391,31 @@ impl Parser {
             None => if self.eat(":") || self.eat("->") { Some(self.ty()?) } else { None },
         };
         let throws = self.throws(m.native)?;
+        if let ([p], "equals", Some((c, ts))) = (&mut params[..], name.s.as_str(), self.outers.last().cloned().flatten()) {
+            if m.in_type && matches!(&p.ty.kind, TypeKind::Named(n, _) if n == "Object" || *n == c.s) {
+                let ts = ts.iter().map(|t| Type { kind: TypeKind::Named(t.name.s.clone(), vec![]), span: p.ty.span }).collect();
+                p.ty.kind = TypeKind::Named(c.s.clone(), ts);
+                self.same_class(&p.name.s.clone(), &c.s);
+            }
+        }
+        // `House add(Door d) { ...; return this; }` goes on with the same house.
+        let own = matches!((&ret, self.outers.last()), (Some(Type { kind: TypeKind::Named(n, _), .. }), Some(Some((c, _)))) if *n == c.s);
+        let fluent = own && m.in_type && !m.is_static && m.changes == Mode::Mut && self.is("{") && {
+            let body = self.pos..self.pos + self.behind(0);
+            let backs: Vec<usize> = body.filter(|i| self.toks[*i].tok == Tok::Kw("return")).collect();
+            let all = !backs.is_empty() && backs.iter().all(|i| self.toks[i + 1].tok == Tok::Kw("this") && (matches!(self.toks[i + 2].tok, Tok::Sym(";" | "}")) || self.toks[i + 2].nl));
+            if all {
+                backs.into_iter().rev().for_each(|i| drop(self.toks.remove(i + 1)));
+            }
+            all
+        };
+        let ret = if fluent { None } else { ret };
         self.yields.push(None);
         self.streams.push(matches!(&ret, Some(Type { kind: TypeKind::Named(n, _), .. }) if n == "Channel"));
         let held = self.alias.len();
         let mut body = self.within(Exit::Fun, |p| {
             Ok(if p.eat("=") {
-                FnBody::Expr(p.expr()?)
+                FnBody::Expr(p.body_expr()?)
             } else if p.is("{") {
                 FnBody::Block(p.block()?)
             } else {
@@ -2102,6 +2430,14 @@ impl Parser {
         let mut ret = ret;
         let span = name.span;
         let ex = |kind| Expr { kind, span };
+        if m.locked && m.is_static {
+            let key = self.named.last().cloned().unwrap_or_default();
+            body = match body {
+                FnBody::Expr(e) => FnBody::Expr(ex(locked(&key, e))),
+                FnBody::Block(b) => FnBody::Block(Block { span: b.span, stmts: vec![Stmt { span: b.span, kind: SK::Expr(Expr { span: b.span, kind: locked(&key, Expr { span: b.span, kind: EK::Block(b) }) }) }] }),
+                b => b,
+            };
+        }
         let give = |e: Expr| FnBody::Block(Block { span, stmts: vec![Stmt { span, kind: SK::Expr(ex(EK::Return(Some(Box::new(e))))) }] });
         let unit = Type { kind: TypeKind::Named("Unit".into(), vec![]), span };
         let arg = |expr| Arg { name: None, mode: Mode::Read, span, expr };
@@ -2148,6 +2484,7 @@ impl Parser {
             private: m.private,
             protected: m.protected,
             getter: false,
+            fluent,
             native: m.native,
             old: m.old,
             params,
@@ -2155,6 +2492,94 @@ impl Parser {
             throws,
             body,
         })
+    }
+
+    /// `equals(Object o)` gets an object of its own class here, so the questions about that have their answers:
+    /// `this == o`, `o == null`, `getClass() != o.getClass()`, `o instanceof Dog d`, `(Dog) o`.
+    fn same_class(&mut self, o: &str, class: &str) {
+        let (from, to) = (self.pos, self.pos + self.behind(0));
+        let class = class.rsplit('.').next().unwrap().to_string();
+        let id = |t: &Tok, n: &str| matches!(t, Tok::Ident(s) if s == n);
+        let mut out: Vec<Token> = vec![];
+        let mut other = vec![];
+        let body = self.toks[from..to].to_vec();
+        let mut i = 0;
+        while i < body.len() {
+            let t = |k: usize| body.get(i + k).map_or(&Tok::Eof, |t| &t.tok);
+            let sym = |k: usize, s: &str| *t(k) == Tok::Sym(match s { "==" => "==", "!=" => "!=", "(" => "(", ")" => ")", "." => ".", "<" => "<", ">" => ">", _ => "" });
+            let equal = |k: usize| if sym(k, "==") { Some(true) } else if sym(k, "!=") { Some(false) } else { None };
+            let this = |k: usize| *t(k) == Tok::Kw("this");
+            let null = |k: usize| *t(k) == Tok::Kw("null");
+            // `getClass()`, `this.getClass()` and `o.getClass()`: how long are they?
+            let class_of = |k: usize| {
+                let k0 = if (this(k) || id(t(k), o)) && sym(k + 1, ".") { k + 2 } else { k };
+                (id(t(k0), "getClass") && sym(k0 + 1, "(") && sym(k0 + 2, ")")).then_some(k0 + 3)
+            };
+            let after_dot = i > 0 && body[i - 1].tok == Tok::Sym(".");
+            let (answer, len) = if after_dot {
+                (None, 1)
+            } else if let (true, Some(e), true) = (this(0), equal(1), id(t(2), o)) {
+                // Two objects are the same one, or their fields say the same.
+                (Some(!e), 3)
+            } else if let (true, Some(e), true) = (id(t(0), o), equal(1), this(2) || null(2)) {
+                (Some(!e), 3)
+            } else if let (true, Some(e), true) = (null(0), equal(1), id(t(2), o)) {
+                (Some(!e), 3)
+            } else if let Some((e, end)) = class_of(0).and_then(|k| Some((equal(k)?, class_of(k + 1)?))) {
+                (Some(e), end)
+            } else if id(t(0), o) && (id(t(1), "instanceof") || *t(1) == Tok::Kw("is")) && id(t(2), &class) {
+                let mut k = 3;
+                if sym(3, "<") {
+                    while !sym(k, ">") && k < 12 {
+                        k += 1;
+                    }
+                    k += 1;
+                }
+                if let Tok::Ident(n) = t(k) {
+                    if !matches!(n.as_str(), "and" | "or") {
+                        other.push(n.clone());
+                        k += 1;
+                    }
+                }
+                (Some(true), k)
+            } else if sym(0, "(") && id(t(1), &class) {
+                let mut k = 2;
+                if sym(2, "<") {
+                    while !sym(k, ">") && k < 12 {
+                        k += 1;
+                    }
+                    k += 1;
+                }
+                if sym(k, ")") && id(t(k + 1), o) && *t(k + 2) == Tok::Sym(";") {
+                    // `Dog d = (Dog) o;` is one more name.
+                    let from = out.iter().rposition(|t| matches!(t.tok, Tok::Sym("{" | "}" | ";"))).map_or(0, |p| p + 1);
+                    if let [.., Token { tok: Tok::Ident(n), .. }, Token { tok: Tok::Sym("="), .. }] = &out[from..] {
+                        other.push(n.clone());
+                        out.truncate(from);
+                        i += k + 3;
+                        continue;
+                    }
+                }
+                if sym(k, ")") && id(t(k + 1), o) { (None, k + 1) } else { (None, 0) }
+            } else {
+                (None, 0)
+            };
+            match (answer, len) {
+                (Some(b), n) => {
+                    out.push(Token { tok: Tok::Kw(if b { "true" } else { "false" }), ..body[i].clone() });
+                    i += n;
+                }
+                (None, n) if n > 1 => i += n,
+                _ => {
+                    out.push(body[i].clone());
+                    i += 1;
+                }
+            }
+        }
+        for n in other {
+            renamed(&mut out, &n, o);
+        }
+        self.toks.splice(from..to, out);
     }
 
     fn param(&mut self) -> Res<Param> {
@@ -2336,6 +2761,9 @@ impl Parser {
             }
         }
         self.permits()?;
+        if self.is("{") && !tparams.is_empty() {
+            self.share(&tparams);
+        }
         let (mut props, mut methods, mut statics) = (vec![], vec![], vec![]);
         let mut setup: Option<Block> = None;
         let mut fails: Option<Type> = None;
@@ -2376,6 +2804,9 @@ impl Parser {
                             let ty = if p.eat(":") { Some(p.ty()?) } else { None };
                             let init = if p.eat("=") { Some(p.value(&ty.clone().or(first.ty.clone()))?) } else { None };
                             let ty = ty.or_else(|| init.as_ref().filter(|_| first.ty.is_none()).and_then(plain_type)).or(first.ty.clone());
+                            if p.types.finals.contains(&first.name.span) {
+                                p.types.finals.push(name.span);
+                            }
                             props.push(Field { name, ty, init, ..first });
                         }
                     }
@@ -2510,6 +2941,7 @@ impl Parser {
         let (mut fields, mut shared): (Vec<Field>, _) = (vec![], shared);
         let (mut variants, mut methods) = (vec![], vec![]);
         let mut given: Vec<Vec<Arg>> = vec![];
+        let mut own: Vec<(Name, Fun)> = vec![];
         self.members(|p| {
             if p.is_type() {
                 return p.type_decl();
@@ -2519,7 +2951,15 @@ impl Parser {
                 match p.member()? {
                     Member::Fun(f) => methods.push(f),
                     Member::Type => {}
-                    Member::Field(f) if java => fields.push(f),
+                    Member::Field(f) if java => {
+                        fields.push(f);
+                        // `final double mass, radius;`
+                        while p.is(",") && matches!(p.at(1).tok, Tok::Ident(_)) {
+                            p.bump();
+                            let first = fields.last().unwrap().clone();
+                            fields.push(Field { name: p.name("a field name")?, init: None, ..first });
+                        }
+                    }
                     _ => return Err(Diag::error("syntax", at, "an enum has no fields of its own; each variant holds its own values").help("write them after the variant: `Circle(radius: Float)`")),
                 }
                 return Ok(());
@@ -2530,6 +2970,16 @@ impl Parser {
                     given.push(if p.eat("(") { p.args()? } else { vec![] });
                 }
                 let fields = if p.eat("(") { p.list(")", |p| p.field())? } else { vec![] };
+                if p.is("{") && !p.nl() {
+                    p.members(|p| {
+                        let at = p.span();
+                        match p.member()? {
+                            Member::Fun(f) if !f.is_static => own.push((name.clone(), f)),
+                            _ => return Err(Diag::error("syntax", at, format!("`{}` can only have functions of its own here", name.s)).help("values belong in the constructor of the enum")),
+                        }
+                        Ok(())
+                    })?;
+                }
                 variants.push(Variant { name, fields });
                 if !p.eat(",") || !matches!(p.tok(), Tok::Ident(_)) {
                     return Ok(());
@@ -2562,6 +3012,7 @@ impl Parser {
             let body = ex(EK::When { mode: Mode::Read, subject: Some(Box::new(ex(EK::This))), arms });
             methods.push(Fun { getter: true, ret: f.ty.clone(), private: f.private, ..Fun::new(f.name.clone(), FnBody::Expr(body)) });
         }
+        each_its_own(&name, &variants, own, &mut methods)?;
         Ok(Enum { name, tparams, variants, ifaces, methods })
     }
     /// What the constructor of an enum does with its values.
@@ -2622,6 +3073,8 @@ impl Parser {
                 Member::Field(Field { name, ty: ty @ Some(_), init: None, mutable: false, .. }) => {
                     methods.push(Fun { getter: true, ret: ty, ..Fun::new(name, FnBody::None) });
                 }
+                // `int MAX = 5;` belongs to the interface itself.
+                Member::Field(Field { name, ty, init: Some(init), private, .. }) if name.s.chars().all(|c| !c.is_lowercase()) => statics.push((Global { changes: false, name, ty, init }, private, false)),
                 Member::Field(f) => {
                     return Err(Diag::error("syntax", f.name.span, "an interface cannot hold a value, only ask for one").help(format!("write `val {}: Int`, and the classes provide it", f.name.s)));
                 }
@@ -2664,7 +3117,17 @@ impl Parser {
                 self.bump();
                 n.s = format!("{}.{}", n.s, self.name("a type")?.s);
             }
-            let args = if self.eat("<") { self.list(">", |p| p.ty())? } else { vec![] };
+            // `List<? extends Animal>` takes any list of animals anyway.
+            let args = if self.eat("<") {
+                self.list(">", |p| {
+                    if p.is("?") && (p.word_at(1, "extends") || p.word_at(1, "super")) {
+                        (0..2).for_each(|_| drop(p.bump()));
+                    }
+                    p.ty()
+                })?
+            } else {
+                vec![]
+            };
             if let Some((_, own)) = SIMPLE.iter().find(|s| s.0 == n.s) {
                 n.s = own.to_string();
             }
@@ -2753,7 +3216,36 @@ impl Parser {
     }
 
     fn stmt(&mut self) -> Res<Stmt> {
-        self.deeper(Self::stmt_in)
+        let switch = self.word("switch");
+        let ahead = std::mem::take(&mut self.ahead);
+        let mut s = self.deeper(Self::stmt_in)?;
+        let mut own = std::mem::replace(&mut self.ahead, ahead);
+        // Without a `default`, other numbers and texts do nothing.
+        if let (true, SK::Expr(Expr { kind: EK::When { arms, .. }, .. })) = (switch, &mut s.kind) {
+            if !arms.is_empty() && arms.iter().all(|a| a.pats.iter().all(|p| matches!(p.kind, PK::Lit(_) | PK::Range(..)))) {
+                let span = s.span;
+                let body = Expr { kind: EK::Block(Block { stmts: vec![], span }), span };
+                arms.push(Arm { pats: vec![Pattern { kind: PK::Wild, span }], guard: None, body, span });
+            }
+        }
+        if !own.is_empty() {
+            own.push(s);
+            s = own.remove(0);
+            self.more.splice(0..0, own);
+        }
+        Ok(s)
+    }
+    /// What comes after `=` in `boolean big() = ...`
+    fn body_expr(&mut self) -> Res<Expr> {
+        let ahead = std::mem::take(&mut self.ahead);
+        let e = self.expr()?;
+        let mut stmts = std::mem::replace(&mut self.ahead, ahead);
+        if stmts.is_empty() {
+            return Ok(e);
+        }
+        let span = e.span;
+        stmts.push(Stmt { span, kind: SK::Expr(e) });
+        Ok(Expr { span, kind: EK::Block(Block { stmts, span }) })
     }
     fn stmt_in(&mut self) -> Res<Stmt> {
         let lo = self.span();
@@ -2763,6 +3255,20 @@ impl Parser {
         if matches!(self.tok(), Tok::Ident(_)) && self.is_at(1, ":") && looping {
             label = Some(self.name("a name")?);
             self.bump();
+        }
+        if self.word("synchronized") && self.is_at(1, "(") && self.is_at(self.behind(1), "{") {
+            // `(this)`, `(Bank.class)` and `(lock)`
+            let end = self.pos + self.behind(1);
+            let names = self.toks[self.pos..end].iter().filter_map(|t| match &t.tok {
+                Tok::Ident(s) if s != "class" => Some(s.clone()),
+                _ => None,
+            });
+            let key = names.skip(1).last().or_else(|| self.named.last().cloned()).unwrap_or_default();
+            self.pos = end;
+            let b = self.block()?;
+            let span = lo.to(self.prev());
+            let kind = locked(&key, Expr { span: b.span, kind: EK::Block(b) });
+            return Ok(Stmt { span, kind: SK::Expr(Expr { kind, span }) });
         }
         // `int age = 5`, or `final int age = 5` if it never changes.
         let fixed = (self.word("final") || self.word("const")) && self.front_at(1).is_some();
@@ -2785,8 +3291,13 @@ impl Parser {
                 let ty = Some(self.front_ty()?);
                 let pat = Pat::Name(self.fresh()?);
                 let init = if self.eat("=") { self.value(&ty)? } else { Expr { kind: EK::Later, span: self.prev() } };
+                let ty = nearer(ty, &init);
                 self.others(!fixed, &ty)?;
-                let kind = SK::Let { mutable: !fixed, pat, ty, init };
+                let inside = fixed && ty.as_ref().is_some_and(|t| !solid(t));
+                if let (true, Pat::Name(n)) = (inside, &pat) {
+                    self.types.finals.push(n.span);
+                }
+                let kind = SK::Let { mutable: !fixed || inside, pat, ty, init };
                 return Ok(Stmt { kind, span: lo.to(self.prev()) });
             }
         }
@@ -2926,8 +3437,26 @@ impl Parser {
                 match op {
                     Some(op) => {
                         self.bump();
-                        let value = self.expr()?;
-                        maybe_assign(e, op, value)
+                        let mut value = self.expr()?;
+                        // `a = b = 0`: the last one gets it first.
+                        let mut all = vec![e];
+                        while op.is_none() && self.is("=") && changes(&value) {
+                            self.bump();
+                            all.push(std::mem::replace(&mut value, self.expr()?));
+                        }
+                        let e = all.remove(0);
+                        if all.is_empty() {
+                            maybe_assign(e, op, value)
+                        } else {
+                            let span = lo.to(self.prev());
+                            let mut stmts = vec![];
+                            for t in all.into_iter().rev() {
+                                let next = t.clone();
+                                stmts.push(Stmt { span, kind: maybe_assign(t, None, std::mem::replace(&mut value, next)) });
+                            }
+                            stmts.push(Stmt { span, kind: maybe_assign(e, None, value) });
+                            SK::Expr(Expr { span, kind: EK::Block(Block { stmts, span }) })
+                        }
                     }
                     None => SK::Expr(e),
                 }
@@ -3080,6 +3609,7 @@ impl Parser {
             body = Block { stmts: vec![s, Stmt { kind: SK::Expr(inner), span: at }], span: at };
         }
         let mut catches: Vec<Catch> = vec![];
+        let mut never = false;
         while self.is("catch") {
             let at = self.bump().span;
             if let Some(Catch { ty: None, .. }) = catches.last() {
@@ -3102,6 +3632,18 @@ impl Parser {
             }
             self.expect(")")?;
             let handler = self.block()?;
+            also.retain(|t| !interrupted(t));
+            let ty = if ty.as_ref().is_some_and(interrupted) {
+                match also.pop() {
+                    None => {
+                        never = true;
+                        continue;
+                    }
+                    t => t,
+                }
+            } else {
+                ty
+            };
             catches.extend(also.into_iter().map(|t| Catch { var: var.clone(), ty: Some(t), handler: handler.clone() }));
             catches.push(Catch { var, ty, handler });
         }
@@ -3115,11 +3657,32 @@ impl Parser {
         }
         Ok(if !catches.is_empty() {
             EK::TryCatch { body, catches }
-        } else if bare {
+        } else if bare && !never {
             EK::Try(whole(EK::Block(body)))
         } else {
             EK::Block(body)
         })
+    }
+
+    /// `if (shape instanceof Square(double side) && side > 1)` is a `when` with one case.
+    fn shaped(&mut self, cond: Expr, then: Expr, els: Option<Box<Expr>>) -> EK {
+        let shape = |e: &Expr| match &e.kind {
+            EK::Is(_, Type { kind: TypeKind::Named(n, _), .. }) => n.strip_prefix("$shape").and_then(|n| n.parse::<usize>().ok()),
+            _ => None,
+        };
+        let mut rest = vec![];
+        let mut at = &cond;
+        while let EK::Binary(BinOp::And, a, b) = &at.kind {
+            rest.push((**b).clone());
+            at = a;
+        }
+        let Some(pat) = shape(at).and_then(|i| self.shapes[i].take()) else { return EK::If { cond: Box::new(cond), then: Box::new(then), els } };
+        let EK::Is(subject, _) = at.kind.clone() else { unreachable!() };
+        let span = cond.span;
+        let guard = rest.into_iter().rev().reduce(|a, b| Expr { span: a.span.to(b.span), kind: EK::Binary(BinOp::And, Box::new(a), Box::new(b)) });
+        let other = els.map_or(Expr { kind: EK::Block(Block { stmts: vec![], span }), span }, |e| *e);
+        let arms = vec![Arm { pats: vec![pat], guard, body: then, span }, Arm { pats: vec![Pattern { kind: PK::Wild, span }], guard: None, body: other, span }];
+        EK::When { mode: Mode::Read, subject: Some(subject), arms }
     }
 
     fn paren_expr(&mut self, after: &str) -> Res<Expr> {
@@ -3219,7 +3782,10 @@ impl Parser {
             b
         } else {
             let s = self.within(Exit::Arrow, |p| p.stmt())?;
-            Block { span: s.span, stmts: vec![s] }
+            let span = s.span;
+            let mut stmts = vec![s];
+            stmts.append(&mut self.more);
+            Block { span, stmts }
         };
         self.settled(from, &done, "lambda", "make it a function of its own, and hand that over")?;
         Ok(Expr { span: lo.to(self.prev()), kind: EK::Lambda(Lambda { whole: false, open: false, params: Some(params), body }) })
@@ -3249,9 +3815,6 @@ impl Parser {
     fn creation(&mut self) -> Res<Expr> {
         let lo = self.bump().span;
         let at = self.span();
-        if self.word("Scanner") && self.is_at(1, "(") {
-            return Err(Diag::error("syntax", at, "there is no `Scanner`").help("`readLine()` reads a line, and `ask(\"Your name? \")` asks for one; `.toInt()` makes it a number"));
-        }
         let mut n = self.name("a class")?;
         let mut callee = Expr { kind: EK::Name(n.s.clone()), span: at };
         while self.is(".") && matches!(&self.at(1).tok, Tok::Ident(s) if upper(s)) {
@@ -3312,7 +3875,7 @@ impl Parser {
         }
         let span = lo.to(self.prev());
         let open = sizes.iter().filter(|s| s.is_none()).count();
-        let whole = maybe_null(&of).then(|| sizes.iter().fold(of.clone(), |t, _| list(t)));
+        let mut whole = maybe_null(&of).then(|| sizes.iter().fold(of.clone(), |t, _| list(t)));
         let mut fill = if open > 0 {
             empty((1..open).fold(of, |t, _| list(t)), span)
         } else if let Some(e) = zero(&of, span) {
@@ -3320,9 +3883,11 @@ impl Parser {
         } else if matches!(&of.kind, TypeKind::Named(n, _) if n == "Char") {
             Expr { kind: EK::Char('\0'), span }
         } else {
-            let n = if let TypeKind::Named(n, _) = &of.kind { n.clone() } else { "Dog".into() };
-            return Err(Diag::error("syntax", span, format!("this list would be full of `null`, but a `{n}` is never null"))
-                .help(format!("start with an empty list and `add` to it: `List<{n}> items = []`; or make room for nothing: `new {n}?[5]`")));
+            // Full of `null`, which is fine where the type says so: `Dog?[] room = new Dog[5];`
+            self.types.nulls.push(span);
+            let maybe = Type { kind: TypeKind::Nullable(Box::new(of.clone())), span: of.span };
+            whole = Some(sizes.iter().fold(maybe, |t, _| list(t)));
+            Expr { kind: EK::Null, span }
         };
         for size in sizes.into_iter().flatten().rev() {
             let arg = |expr: Expr| Arg { name: None, mode: Mode::Read, span, expr };
@@ -3431,7 +3996,9 @@ impl Parser {
             if old == Some(true) {
                 // Without a `break` it goes on with the next one.
                 for next in &cases[i + 1..] {
-                    let ends = |s: &Stmt| matches!(&s.kind, SK::Expr(e) if is_mark(e, &["$leave", "$yield", "$back"]) || matches!(e.kind, EK::Return(_) | EK::Throw(_) | EK::Continue(_) | EK::Break(_)));
+                    fn ends(s: &Stmt) -> bool {
+                        matches!(&s.kind, SK::Expr(Expr { kind: EK::Block(b), .. }) if b.stmts.last().is_some_and(ends)) || matches!(&s.kind, SK::Expr(e) if is_mark(e, &["$leave", "$yield", "$back"]) || matches!(e.kind, EK::Return(_) | EK::Throw(_) | EK::Continue(_) | EK::Break(_)))
+                    }
                     if stmts.last().is_some_and(ends) {
                         break;
                     }
@@ -3513,18 +4080,50 @@ impl Parser {
                 self.bump();
             }
             self.bump();
-            let t = self.ty()?;
+            let mut t = self.ty()?;
+            // `shape instanceof Square(double side)`
+            if self.is("(") && !self.nl() && !not {
+                let TypeKind::Named(n, _) = &t.kind else { return self.fail("a name") };
+                let path = n.split('.').map(|s| Name { s: s.into(), span: t.span }).collect();
+                self.bump();
+                let parts = self.list(")", |p| p.pattern())?;
+                let pat = Pattern { kind: PK::Name(path, Some(parts)), span: t.span.to(self.prev()) };
+                t.kind = TypeKind::Named(format!("$shape{}", self.shapes.len()), vec![]);
+                self.shapes.push(Some(pat));
+            }
             let span = l.span.to(t.span);
             // `pet instanceof Dog d`
+            let mut kept = false;
             let called = matches!(self.tok(), Tok::Ident(n) if !self.nl() && !BETWEEN.contains(&n.as_str()) && !self.infix.contains(n) && n != "when");
             if called && !not {
                 let n = self.fresh()?;
-                if !matches!(l.kind, EK::Name(_)) {
-                    return Err(Diag::error("syntax", l.span, format!("only a variable can be called `{}` from here on", n.s)).help("keep the value in a variable first: `val value = ...`"));
+                let first = self.asked == Some(l.span.lo) && matches!(self.tok(), Tok::Sym(")" | "&&"));
+                if matches!(l.kind, EK::Name(_)) {
+                    self.alias.push((n.s, l.clone()));
+                } else if first {
+                    // `if (pets.get(0) instanceof Dog d)` is a `when` with one case.
+                    let pat = Pattern { kind: PK::Typed(t.clone(), n), span };
+                    t.kind = TypeKind::Named(format!("$shape{}", self.shapes.len()), vec![]);
+                    self.shapes.push(Some(pat));
+                } else {
+                    // Anywhere else it is kept in a variable of its own.
+                    let ex = |kind| Expr { kind, span };
+                    let own = Name { s: format!("$is{}", l.span.lo), span: n.span };
+                    let me = || ex(EK::Name(own.s.clone()));
+                    let maybe = Type { kind: TypeKind::Nullable(Box::new(t.clone())), span: t.span };
+                    self.ahead.push(Stmt { span, kind: SK::Let { mutable: true, pat: Pat::Name(own.clone()), ty: Some(maybe), init: ex(EK::Null) } });
+                    let from = copy_of(l);
+                    let set = SK::Assign { target: me(), op: None, value: ex(EK::As(Box::new(from), t.clone(), true)) };
+                    let there = ex(EK::Binary(BinOp::Ne, Box::new(me()), Box::new(ex(EK::Null))));
+                    self.alias.push((n.s, me()));
+                    let stmts = vec![Stmt { span, kind: set }, Stmt { span, kind: SK::Expr(there) }];
+                    l = ex(EK::Block(Block { stmts, span }));
+                    kept = true;
                 }
-                self.alias.push((n.s, l.clone()));
             }
-            l = Expr { span, kind: EK::Is(Box::new(l), t) };
+            if !kept {
+                l = Expr { span, kind: EK::Is(Box::new(l), t.clone()) };
+            }
             if not {
                 l = Expr { span, kind: EK::Unary(UnOp::Not, Box::new(l)) };
             }
@@ -3578,7 +4177,16 @@ impl Parser {
                     continue;
                 }
             }
-            l = Expr { span: l.span.to(r.span), kind: EK::Binary(op, Box::new(l), Box::new(r)) };
+            let span = l.span.to(r.span);
+            // `(line = in.readLine()) != null`: first the new value, then the question about `line`.
+            l = match l.kind {
+                EK::Block(Block { mut stmts, .. }) if gives_value(&stmts) => {
+                    let Some(Stmt { kind: SK::Expr(me), .. }) = stmts.pop() else { unreachable!() };
+                    stmts.push(Stmt { span, kind: SK::Expr(Expr { span, kind: EK::Binary(op, Box::new(me), Box::new(r)) }) });
+                    Expr { span, kind: EK::Block(Block { stmts, span }) }
+                }
+                kind => Expr { span, kind: EK::Binary(op, Box::new(Expr { kind, span: l.span }), Box::new(r)) },
+            };
         }
         Ok(l)
     }
@@ -3612,12 +4220,29 @@ impl Parser {
                 let span = lo.to(e.span);
                 return Ok(Expr { kind: EK::Binary(BinOp::BitXor, Box::new(e), Box::new(Expr { kind: EK::Int(-1), span })), span });
             }
+            // `(line = in.readLine())`
+            Tok::Sym("(") if matches!(self.at(1).tok, Tok::Ident(_)) && self.is_at(2, "=") => {
+                self.bump();
+                let target = self.postfix()?;
+                self.bump();
+                let value = self.expr()?;
+                self.expect(")")?;
+                let span = lo.to(self.prev());
+                let stmts = vec![Stmt { span, kind: SK::Assign { target: target.clone(), op: None, value } }, Stmt { span, kind: SK::Expr(target) }];
+                return Ok(Expr { span, kind: EK::Block(Block { stmts, span }) });
+            }
             _ if self.cast_ahead() => {
                 self.bump();
+                let small = [("byte", 128), ("short", 32768)].into_iter().find(|s| self.word(s.0) && self.is_at(1, ")"));
                 let t = self.ty()?;
                 self.expect(")")?;
                 let e = self.unary()?;
-                return Ok(Expr { span: lo.to(e.span), kind: EK::As(Box::new(e), t, false) });
+                let span = lo.to(e.span);
+                let whole = Expr { span, kind: EK::As(Box::new(e), t, false) };
+                // `(byte) 200` is -56: only the last 8 bits stay.
+                let Some((_, half)) = small else { return Ok(whole) };
+                let two = |op, a, n| Expr { span, kind: EK::Binary(op, Box::new(a), Box::new(Expr { span, kind: EK::Int(n) })) };
+                return Ok(two(BinOp::Sub, two(BinOp::BitXor, two(BinOp::BitAnd, whole, 2 * half - 1), half), half));
             }
             _ => {
                 let mut e = self.postfix()?;
@@ -3694,7 +4319,7 @@ impl Parser {
                     Tok::Int(n) => Name { s: n.to_string(), span: self.bump().span },
                     // `Outer.this` in an inner class
                     Tok::Kw("this") => Name { s: "this".into(), span: self.bump().span },
-                    _ => self.name("a field or method name")?,
+                    _ => self.after_dot()?,
                 };
                 e = Expr { span: lo.to(name.span), kind: EK::Field { obj: Box::new(e), name, safe } };
             } else if self.is("(") || self.is("<") || self.is("{") {
@@ -3837,7 +4462,7 @@ impl Parser {
             // `System.out.println(...)`
             Tok::Ident(s) if s == "System" && self.is_at(1, ".") && self.word_at(2, "out") && self.is_at(3, ".") && (self.word_at(4, "println") || self.word_at(4, "print") || self.word_at(4, "printf")) => {
                 (0..4).for_each(|_| drop(self.bump()));
-                EK::Name(self.name("a function name")?.s)
+                EK::Name(format!("$std_{}", self.name("a function name")?.s))
             }
             Tok::Ident(s) if s == "match" && self.is_at(1, "(") && self.block_after(1) => {
                 return Err(Diag::error("syntax", lo, format!("there is no `{s}`")).help("write `when (value) { 1 -> ...  2, 3 -> ...  else -> ... }`"));
@@ -3906,13 +4531,14 @@ impl Parser {
                 }
                 "if" => {
                     self.bump();
+                    self.asked = self.is("(").then(|| self.at(1).span.lo);
                     let cond = Box::new(self.paren_expr("if")?);
                     let then = Box::new(self.branch()?);
                     if self.is(";") && self.is_at(1, "else") {
                         self.bump();
                     }
                     let els = if self.eat("else") { Some(Box::new(self.branch()?)) } else { None };
-                    EK::If { cond, then, els }
+                    self.shaped(*cond, *then, els)
                 }
                 "when" => self.when()?,
                 "try" => {

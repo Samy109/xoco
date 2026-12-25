@@ -1,0 +1,40 @@
+// A small game: catch the stars with the arrow keys.
+import ui;
+
+class Star {
+    double x;
+    double y;
+    double speed;
+    Star(double x, double y, double speed) { this.x = x; this.y = y; this.speed = speed; }
+    mutate void fall() { y += speed; }
+}
+
+void main() {
+    Canvas g = new Canvas("Catch the stars", 600, 400);
+    double x = 300;
+    int points = 0;
+    int lives = 3;
+    List<Star> stars = new ArrayList<>();
+    int time = 0;
+    while (g.frame() && lives > 0) {
+        time++;
+        if (g.isDown("left")) x -= 6;
+        if (g.isDown("right")) x += 6;
+        x = Math.max(40, Math.min(560, x));
+        if (time % 40 == 1) stars.add(new Star(random(20..580), 0, 2 + points * 0.1));
+        for (int i = stars.size() - 1; i >= 0; i--) {
+            stars.get(i).fall();
+            if (stars.get(i).y > 370 && Math.abs(stars.get(i).x - x) < 45) { points++; g.beep(660, 80); stars.remove(i); }
+            else if (stars.get(i).y > 400) { lives--; stars.remove(i); }
+        }
+        g.clear("#101830");
+        g.setColor("gold");
+        for (Star s : stars) g.fillCircle(s.x, s.y, 9);
+        g.setColor("deepskyblue");
+        g.fillRect(x - 40, 380, 80, 12);
+        g.setColor("white");
+        g.setFont(20);
+        g.drawText("Points: " + points + "   Lives: " + lives, 16, 30);
+    }
+    System.out.println("You caught " + points + " stars.");
+}

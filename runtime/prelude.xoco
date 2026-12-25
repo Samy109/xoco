@@ -8,6 +8,9 @@ function ask(question: String): String
 function args(): List<String>
 function clock(): Float
 function $now(): Int
+function $env(name: String): String?
+function $enter(key: String)
+function $leave(key: String)
 function $zone(at: Int): Int
 function sleep(milliseconds: Int)
 function random(numbers: Range): Int
@@ -23,6 +26,26 @@ function appendFile(path: String, text: String) throws String
 function deleteFile(path: String) throws String
 function fileExists(path: String): Bool
 function listFiles(path: String): List<String> throws String
+function $uiOpen(kind: Int, title: String, width: Int, height: Int): Int
+function $uiAdd(window: Int, html: String, said: String)
+function $uiClear(window: Int)
+function $uiWords(window: Int): String
+function $uiDrawn(window: Int): String
+function $uiSend(window: Int, text: String, keep: Bool)
+function $uiShow(window: Int)
+function $uiNext(window: Int, wait: Int): List<String>
+function $uiPress(window: Int, parts: List<String>)
+function $uiFrame(window: Int, fps: Int, world: Bool): Bool
+function $uiIsOpen(window: Int): Bool
+function $uiClose(window: Int)
+function $uiKey(window: Int, name: String, how: Int): Bool
+function $uiKeys(window: Int): List<String>
+function $uiMouse(window: Int, what: Int): Float
+function $uiFile(window: Int, path: String): String
+function $uiShape(window: Int, half: List<Float>): Int
+function $uiGet(window: Int, shape: Int, what: Int, part: Int): Float
+function $uiSet(window: Int, shape: Int, what: Int, x: Float, y: Float, z: Float, add: Bool)
+function $uiDrop(window: Int, shape: Int)
 function <T> $swap(mutate a: T, mutate b: T)
 function <T> spawn(own work: () -> T): Task<T>
 

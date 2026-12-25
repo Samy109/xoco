@@ -353,6 +353,8 @@ pub struct VariantDef {
 
 pub struct AdtDef {
     pub name: String,
+    /// The outermost class around this one, or itself.
+    pub family: String,
     pub span: Span,
     pub is_enum: bool,
     pub data: bool,
@@ -456,6 +458,12 @@ pub struct Program {
     pub fns: Vec<FnDef>,
     pub tparams: Vec<TParamDef>,
     pub locals: Vec<Local>,
+    /// Where `final` names are declared whose insides may change.
+    pub finals: std::collections::HashSet<Span>,
+    pub autos: std::collections::HashSet<Span>,
+    pub nulls: std::collections::HashSet<Span>,
+    /// Loop variables and pointers into something that stays as it is while the function runs.
+    pub steady: std::collections::HashSet<LocalId>,
     /// Values behind `HK::Static`.
     pub statics: Vec<HExpr>,
 }
@@ -660,6 +668,52 @@ impl Program {
     }
 
     /// Copied implicitly instead of moved?
+    /// Does this class keep what changes in a `Shared`? Then a copy is as good as the thing itself.
+    pub fn shares(&self, a: AdtId, deep: usize) -> bool {
+        let fields = self.adts[a].variants.iter().flat_map(|v| &v.fields);
+        deep < 20 && !self.in_family(a) && fields.into_iter().any(|f| match &f.ty {
+            Ty::Handle(Handle::Shared, _) => true,
+            Ty::Adt(b, _) => *b != a && self.adts[*b].variants.iter().all(|v| v.fields.iter().all(|f| !f.mutable)) && self.shares(*b, deep + 1),
+            _ => false,
+        })
+    }
+    /// Can something in a value of this type change while it stays the same value?
+    pub fn moves_inside(&self, t: &Ty) -> bool {
+        match t {
+            Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Iface(..) => true,
+            Ty::Nullable(t) => self.moves_inside(t),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.moves_inside(t)),
+            Ty::Adt(a, _) => {
+                let a = &self.adts[*a];
+                a.native || self.extended_or_changes(a)
+            }
+            _ => false,
+        }
+    }
+    fn extended_or_changes(&self, a: &AdtDef) -> bool {
+        a.variants.iter().any(|v| v.fields.iter().any(|f| f.mutable)) || a.methods.iter().any(|m| self.fns[*m].self_mode == Mode::Mut)
+    }
+    /// `final Point p` of a point that never changes is not open to changes either.
+    pub fn settle_finals(&mut self) {
+        loop {
+            let mut stop = vec![];
+            for (a, d) in self.adts.iter().enumerate() {
+                for (v, d) in d.variants.iter().enumerate() {
+                    for (f, d) in d.fields.iter().enumerate() {
+                        if d.mutable && self.finals.contains(&d.span) && !self.moves_inside(&d.ty) {
+                            stop.push((a, v, f));
+                        }
+                    }
+                }
+            }
+            if stop.is_empty() {
+                return;
+            }
+            for (a, v, f) in stop {
+                self.adts[a].variants[v].fields[f].mutable = false;
+            }
+        }
+    }
     pub fn copyable(&self, t: &Ty) -> bool {
         self.all_parts(t, &mut vec![], &|p, t| match t {
             Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Iface(..) | Ty::Param(_) => Some(false),
@@ -668,7 +722,7 @@ impl Program {
             Ty::Adt(id, _) => {
                 let a = &p.adts[*id];
                 let frozen = a.variants.iter().all(|v| v.fields.iter().all(|f| !f.mutable));
-                if (a.is_enum || a.data) && frozen { None } else { Some(false) }
+                if frozen && (a.is_enum || a.data || p.shares(*id, 0)) { None } else { Some(false) }
             }
             _ => None,
         }, false)

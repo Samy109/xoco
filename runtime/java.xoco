@@ -1,0 +1,426 @@
+// What Java programs use besides collections. A file that names one of these gets them by itself.
+
+/// Goes through some values one by one.
+interface Iterator<T> {
+    /// Is there another one?
+    function hasNext(): Bool
+    /// The next one.
+    mutate function next(): T
+}
+
+/// Something a `for` loop can go through.
+interface Iterable<T> {
+    function iterator(): Iterator<T>
+}
+
+/// Goes through copies of the items of a list.
+class ListIterator<T>(private val items: List<T>) : Iterator<T> {
+    private var at: Int = 0
+    override function hasNext(): Bool = at < items.size
+    override mutate function next(): T {
+        at += 1
+        return items[at - 1].clone()
+    }
+}
+
+/// Where text comes from: a file, or what is typed when there is none.
+class InputStreamReader(private val given: String? = null) {
+    function $lines(): List<String> = given?.lines() ?: []
+    function $typed(): Bool = given == null
+}
+
+/// `new FileReader("notes.txt")`
+class FileReader(private val path: String) : InputStreamReader("") {
+    private val all: List<String>
+    init throws FileNotFoundException {
+        all = try { readFile(path).lines() } catch (e) { throw FileNotFoundException(e) }
+    }
+    override function $lines(): List<String> = all.clone()
+}
+
+/// Reads line by line.
+class BufferedReader(from: InputStreamReader) {
+    private val typed: Bool = from.$typed()
+    private var rest: List<String> = from.$lines().reversed()
+
+    /// The next line, or `null` at the end.
+    mutate function readLine(): String? = if (typed) $std_readLine() else rest.removeLast()
+
+    /// All lines that are left.
+    mutate function lines(): List<String> {
+        var all: List<String> = []
+        while (true) all.add(this.readLine() ?: break)
+        return all
+    }
+
+    function close() {}
+}
+
+/// Reads numbers, words and lines that somebody types, or takes them from a text.
+class Scanner(private val text: String? = null) {
+    private var line: String? = null
+    private var ended: Bool = false
+    private var started: Bool = false
+
+    private mutate function more(): Bool {
+        if (ended) return false
+        if (text != null) {
+            if (started) {
+                ended = true
+                return false
+            }
+            started = true
+            line = text
+            return true
+        }
+        line = $std_readLine()
+        if (line == null) ended = true
+        return !ended
+    }
+
+    /// Is there another line?
+    mutate function hasNextLine(): Bool = line != null || more()
+
+    /// The rest of the line.
+    mutate function nextLine(): String {
+        if (!hasNextLine()) panic("there is no line left to read")
+        val all = line ?: ""
+        val end = all.indexOf("\n")
+        if (text != null && end != null) {
+            line = all[end + 1..]
+            return all[0..<end]
+        }
+        line = null
+        return all
+    }
+
+    /// Is there another word or number?
+    mutate function hasNext(): Bool {
+        while (hasNextLine()) {
+            val left = (line ?: "").trimStart()
+            if (left != "") {
+                line = left
+                return true
+            }
+            line = null
+        }
+        return false
+    }
+
+    private mutate function peekWord(): String {
+        if (!hasNext()) return ""
+        return (line ?: "").split(" ").first()?.lines()?.first()?.trim() ?: ""
+    }
+
+    /// The next word.
+    mutate function next(): String {
+        if (!hasNext()) panic("there is nothing left to read")
+        val word = peekWord()
+        line = (line ?: "")[word.size..]
+        return word
+    }
+
+    /// Is the next word a whole number?
+    mutate function hasNextInt(): Bool = peekWord().toInt() != null
+
+    /// Is the next word a number?
+    mutate function hasNextDouble(): Bool = peekWord().toFloat() != null
+
+    /// The next whole number.
+    mutate function nextInt(): Int {
+        val word = next()
+        return word.toInt() ?: panic("`$word` is not a whole number")
+    }
+
+    /// The next whole number.
+    mutate function nextLong(): Int = nextInt()
+
+    /// The next number.
+    mutate function nextDouble(): Float {
+        val word = next()
+        return word.toFloat() ?: panic("`$word` is not a number")
+    }
+
+    /// The next `true` or `false`.
+    mutate function nextBoolean(): Bool = next().lowercase() == "true"
+
+    function close() {}
+}
+
+/// Work that runs at the same time as the rest.
+class Thread(private val work: () -> Unit, private val name: String = "Thread") {
+    private val task: Shared<Task<Unit>?> = Shared(null)
+
+    /// Starts the work.
+    function start() {
+        val w = work
+        task.set(spawn { w() })
+    }
+
+    /// Waits until the work is done.
+    function join() {
+        val t = task.get()
+        if (t != null) t.wait()
+    }
+
+    /// Has it started, and is it not known to be done?
+    function getName(): String = name
+    function interrupt() {}
+    function setDaemon(on: Bool) {}
+
+    static function sleep(milliseconds: Int) {
+        $std_sleep(milliseconds)
+    }
+    static function currentThread(): Thread = Thread({ })
+}
+
+private function <T> finished(t: Task<T>) {
+    t.wait()
+}
+
+/// Runs work on other threads.
+class ExecutorService() {
+    private val all: Shared<List<() -> Unit>> = Shared([])
+
+    /// Starts the work. `get()` waits for what comes out.
+    function <T> submit(own work: () -> T): Task<T> {
+        val task = spawn(work)
+        val t = task
+        all.with { it.add({ finished(t) }) }
+        return task
+    }
+
+    /// Starts the work.
+    function execute(own work: () -> Unit) {
+        submit(work)
+    }
+
+    /// Runs all of it and waits.
+    function <T> invokeAll(own work: List<() -> T>): List<Task<T>> {
+        var out: List<Task<T>> = []
+        for (own w in work) out.add(submit(w))
+        return out
+    }
+
+    function shutdown() {}
+
+    /// Waits until everything is done.
+    function awaitTermination(time: Int = 0, unit: Int = 0): Bool {
+        val waits = all.get()
+        for (w in waits) w()
+        return true
+    }
+    function isShutdown(): Bool = true
+    function close() {
+        awaitTermination()
+    }
+}
+
+/// Makes an `ExecutorService`.
+class Executors() {
+    static function newFixedThreadPool(threads: Int): ExecutorService = ExecutorService()
+    static function newCachedThreadPool(): ExecutorService = ExecutorService()
+    static function newSingleThreadExecutor(): ExecutorService = ExecutorService()
+    static function newVirtualThreadPerTaskExecutor(): ExecutorService = ExecutorService()
+}
+
+/// A number that several threads can change.
+class AtomicInteger(start: Int = 0) {
+    private val it: Shared<Int> = Shared(start)
+    function get(): Int = it.get()
+    function set(value: Int) {
+        it.set(value)
+    }
+    function addAndGet(more: Int): Int = it.with { n -> n += more; n }
+    function getAndAdd(more: Int): Int = addAndGet(more) - more
+    function incrementAndGet(): Int = addAndGet(1)
+    function decrementAndGet(): Int = addAndGet(-1)
+    function getAndIncrement(): Int = getAndAdd(1)
+    function getAndDecrement(): Int = getAndAdd(-1)
+    function getAndSet(value: Int): Int = it.with { n -> val old = n; n = value; old }
+    function updateAndGet(change: (Int) -> Int): Int = it.with { n -> n = change(n); n }
+    function compareAndSet(old: Int, value: Int): Bool = it.with { n -> val same = n == old; if (same) n = value; same }
+    function intValue(): Int = get()
+    override function toString(): String = get().toString()
+}
+
+/// A yes or no that several threads can change.
+class AtomicBoolean(start: Bool = false) {
+    private val it: Shared<Bool> = Shared(start)
+    function get(): Bool = it.get()
+    function set(value: Bool) {
+        it.set(value)
+    }
+    function getAndSet(value: Bool): Bool = it.with { n -> val old = n; n = value; old }
+    function compareAndSet(old: Bool, value: Bool): Bool = it.with { n -> val same = n == old; if (same) n = value; same }
+    override function toString(): String = get().toString()
+}
+
+/// A map that several threads can change.
+class ConcurrentHashMap<K: Hashable, V>() {
+    private val it: Shared<Map<K, V>> = Shared([:])
+    function get(key: K): V? = it.with { m -> m[key].clone() }
+    function getOrDefault(key: K, own other: V): V = get(key) ?: other
+    function put(own key: K, own value: V) {
+        it.with { m -> m[key] = value }
+    }
+    function set(own key: K, own value: V) {
+        it.with { m -> m[key] = value }
+    }
+    function remove(key: K): V? = it.with { m -> m.remove(key) }
+    function containsKey(key: K): Bool = it.with { m -> m.containsKey(key) }
+    function merge(own key: K, own value: V, join: (V, V) -> V) {
+        it.with { m ->
+            val old = m[key].clone()
+            m[key] = if (old == null) value else join(old, value)
+        }
+    }
+    function size(): Int = it.with { m -> m.size }
+    function isEmpty(): Bool = size() == 0
+    function keySet(): Set<K> = it.with { m -> m.keys().toSet() }
+    function values(): List<V> = it.with { m -> m.values() }
+    function toMap(): Map<K, V> = it.get()
+    function iterator(): List<(K, V)> = it.with { m -> m.toList() }
+    override function toString(): String = it.get().toString()
+}
+
+/// A lock that one thread holds at a time. The same thread may take it again.
+class ReentrantLock() {
+    private static int made = 0
+    private val key: String = newKey()
+    private static function newKey(): String {
+        made++
+        return "lock $made"
+    }
+    function lock() {
+        $enter(key)
+    }
+    function unlock() {
+        $leave(key)
+    }
+}
+
+/// Random numbers; with a number to start from they are the same every time.
+class Random(private var seed: Int? = null) {
+    private mutate function step(): Int {
+        val s = seed ?: random(0..2147483647)
+        val next = ((s % 2147483648) * 1103515245 + 12345) % 2147483648
+        if (seed != null) seed = next
+        return next / 65536
+    }
+
+    /// From 0 up to below `end`, or from `start` up to below `end`.
+    mutate function nextInt(end: Int = 2147483647, till: Int? = null): Int {
+        val low = if (till == null) 0 else end
+        val high = till ?: end
+        if (high <= low) panic("there is no number from $low up to below $high")
+        return low + (step() * 32768 + step()) % (high - low)
+    }
+    mutate function nextDouble(): Float = nextInt(1073741824).toFloat() / 1073741824.0
+    mutate function nextBoolean(): Bool = nextInt(2) == 1
+}
+
+/// A line of things between threads: one puts them in, another takes them out and waits when there is nothing.
+class LinkedBlockingQueue<T>(room: Int = 1000000) {
+    private val line: Channel<T> = Channel(room)
+    private val inside: Shared<Int> = Shared(0)
+    /// Puts something at the end. Waits when the line is full.
+    function put(own item: T) {
+        inside.update { it + 1 }
+        line.send(own item)
+    }
+    function add(own item: T) { put(own item) }
+    function offer(own item: T): Bool {
+        put(own item)
+        return true
+    }
+    /// Takes the first one. Waits until there is one.
+    function take(): T {
+        val item = line.receive() ?: panic("this queue is closed")
+        inside.update { it - 1 }
+        return item
+    }
+    /// Takes the first one, or gives `null` when there is none right now.
+    function poll(): T? = if (inside.get() <= 0) null else take()
+    function size(): Int = max(0, inside.get())
+    function isEmpty(): Bool = size() == 0
+}
+
+/// Where a file or folder is: `Path.of("notes.txt")`
+class Path(private val text: String) {
+    static function of(first: String, second: String = "", third: String = ""): Path {
+        var all = first
+        if (second != "") all += "/" + second
+        if (third != "") all += "/" + third
+        return Path(all)
+    }
+    function resolve(more: String): Path = Path(text + "/" + more)
+    function getFileName(): String = text.replace("\\", "/").split("/").last() ?: text
+    function toFile(): File = File(text)
+    override function toString(): String = text
+}
+class Paths {
+    static function get(first: String, second: String = "", third: String = ""): Path = Path.of(first, second, third)
+}
+
+/// `new File("notes.txt")`
+class File(private val path: String) {
+    function getPath(): String = path
+    function getName(): String = path.replace("\\", "/").split("/").last() ?: path
+    function toPath(): Path = Path(path)
+    function exists(): Bool = fileExists(path)
+    function delete(): Bool = try { deleteFile(path); true } catch (e) { false }
+    function length(): Int = try { readFile(path).size } catch (e) { 0 }
+    function list(): List<String> = try { listFiles(path) } catch (e) { [] }
+    override function toString(): String = path
+}
+
+/// Reading and writing whole files.
+class Files {
+    static function exists(path: Path): Bool = fileExists(path.toString())
+    static function notExists(path: Path): Bool = !fileExists(path.toString())
+    static function readString(path: Path): String throws IOException = try { readFile(path.toString()) } catch (e) { throw IOException(e) }
+    static function readAllLines(path: Path): List<String> throws IOException = try { readFile(path.toString()).lines() } catch (e) { throw IOException(e) }
+    static function lines(path: Path): List<String> throws IOException = try { readFile(path.toString()).lines() } catch (e) { throw IOException(e) }
+    static function writeString(path: Path, text: String) throws IOException {
+        try { writeFile(path.toString(), text) } catch (e) { throw IOException(e) }
+    }
+    static function write(path: Path, lines: List<String>) throws IOException {
+        try { writeFile(path.toString(), lines.map { it + "\n" }.joinToString("")) } catch (e) { throw IOException(e) }
+    }
+    static function delete(path: Path) throws IOException {
+        try { deleteFile(path.toString()) } catch (e) { throw IOException(e) }
+    }
+    static function deleteIfExists(path: Path): Bool throws IOException {
+        if (!fileExists(path.toString())) return false
+        try { deleteFile(path.toString()) } catch (e) { throw IOException(e) }
+        return true
+    }
+    static function size(path: Path): Int throws IOException = try { readFile(path.toString()).size } catch (e) { throw IOException(e) }
+}
+
+/// `new FileWriter("notes.txt")` starts the file again, `new FileWriter("notes.txt", true)` goes on at its end.
+class FileWriter(private val path: String, append: Bool = false) {
+    init throws IOException {
+        try { if (!append) writeFile(path, "") } catch (e) { throw IOException(e) }
+    }
+    function write(text: String) throws IOException {
+        try { appendFile(path, text) } catch (e) { throw IOException(e) }
+    }
+    function append(text: String) throws IOException { try write(text) }
+    function flush() {}
+    function close() {}
+}
+class BufferedWriter(own val to: FileWriter) {
+    function write(text: String) throws IOException { try to.write(text) }
+    function newLine() throws IOException { try to.write("\n") }
+    function flush() {}
+    function close() {}
+}
+/// Writes lines, and does not complain when that fails.
+class PrintWriter(own val to: FileWriter) {
+    function print(text: String) { try { to.write(text) } catch (e) { } }
+    function println(text: String = "") { try { to.write(text + "\n") } catch (e) { } }
+    function flush() {}
+    function close() {}
+}

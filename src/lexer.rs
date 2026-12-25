@@ -295,6 +295,15 @@ impl Lexer<'_> {
                     _ => return Err(Diag::error("syntax", self.span(lo), "invalid unicode escape").help("write it like `\\u{1F600}`")),
                 }
             }
+            // `\u0041`, as in Java
+            'u' if self.src[self.pos..].len() >= 4 && self.src.as_bytes()[self.pos..self.pos + 4].iter().all(u8::is_ascii_hexdigit) => {
+                let n = u32::from_str_radix(&self.src[self.pos..self.pos + 4], 16).unwrap();
+                self.pos += 4;
+                match char::from_u32(n) {
+                    Some(c) => c,
+                    None => return Err(Diag::error("syntax", self.span(lo), "this is only half a character").help("write the whole one, like `\\u{1F600}`")),
+                }
+            }
             _ => {
                 return Err(Diag::error("syntax", self.span(lo), format!("unknown escape `\\{c}`"))
                     .help("valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$ \\u{...}"));

@@ -1,0 +1,182 @@
+// The Project of the course: a finance program with a window, charts, a file and threads.
+import ui;
+
+// ---- money ----
+// Money is counted in whole cents: 12.50 is 1250. So nothing gets lost by rounding.
+String money(int cents) {
+    String sign = cents < 0 ? "-" : "";
+    int n = Math.abs(cents);
+    return sign + n / 100 + "." + String.format("%02d", n % 100);
+}
+
+int? cents(String text) {
+    double? n = text.replace(",", ".").toFloat();
+    return n == null ? null : (n * 100).roundToInt();
+}
+
+// ---- entries ----
+enum Kind { Salary, Food, Rent, Fun, Other }
+
+record Entry(String what, Kind kind, int cents) {}
+
+class TooMuch extends Exception {
+    TooMuch(String message) { super(message); }
+}
+
+class Account {
+    private List<Entry> entries = new ArrayList<>();
+
+    public mutate void add(own Entry entry) throws TooMuch {
+        if (balance() + entry.cents() < 0) {
+            throw new TooMuch("There is only " + money(balance()) + " left.");
+        }
+        entries.add(entry);
+    }
+
+    public int balance() {
+        int sum = 0;
+        for (Entry e : entries) sum += e.cents();
+        return sum;
+    }
+
+    public int count() { return entries.size(); }
+
+    public int spentOn(Kind kind) {
+        int sum = 0;
+        for (Entry e : entries) {
+            if (e.kind() == kind && e.cents() < 0) sum -= e.cents();
+        }
+        return sum;
+    }
+
+    public List<List<String>> rows() {
+        return entries.map(e -> [e.what(), e.kind().toString(), money(e.cents())]);
+    }
+
+    // One line for each entry: Pizza;Food;-1250
+    public String toText() {
+        String text = "";
+        for (Entry e : entries) text += e.what() + ";" + e.kind() + ";" + e.cents() + "\n";
+        return text;
+    }
+
+    public mutate void read(String text) {
+        for (String line : text.lines()) {
+            String[] parts = line.split(";");
+            if (parts.length != 3) continue;
+            Kind? kind = Kind.values().find(k -> k.toString() == parts[1]);
+            int? cents = parts[2].toInt();
+            if (kind == null || cents == null) continue;
+            entries.add(new Entry(parts[0], kind, cents));
+        }
+    }
+
+    // The bank pays a little for every 1000 cents.
+    public mutate void payInterest() {
+        int more = balance() / 1000;
+        if (more > 0) entries.add(new Entry("Interest", Kind.Other, more));
+    }
+}
+
+// ---- budget ----
+enum Health { Fine, Careful, Over }
+
+Health health(int spent, int limit) {
+    if (spent > limit) return Health.Over;
+    return spent * 100 >= limit * 80 ? Health.Careful : Health.Fine;
+}
+
+// ---- looking ahead, on many threads ----
+int grow(int cents, int percent, int years) {
+    Thread.sleep(100); // as if the bank had to think about it
+    double sum = cents;
+    for (int y = 0; y < years; y++) sum += sum * percent / 100;
+    return sum.roundToInt();
+}
+
+List<int> forecast(int cents, List<int> rates, int years) {
+    val tasks = rates.map(r -> spawn(() -> grow(cents, r, years)));
+    return tasks.map(t -> t.wait());
+}
+
+// ---- the window ----
+void draw(Window w, Account account, String page) {
+    w.clear();
+    w.tabs(["Money", "Budget", "Future"], page);
+    w.row(() -> {
+        w.card("Balance", money(account.balance()));
+        w.card("Entries", "" + account.count());
+    });
+    switch (page) {
+        case "Budget" -> {
+            w.pieChart("Where the money goes", Kind.values().map(k -> k.toString()), Kind.values().map(k -> account.spentOn(k) / 100.0));
+            int spent = account.spentOn(Kind.Food);
+            w.bar("Food: " + money(spent) + " of 200.00", spent / 20000.0);
+            if (health(spent, 20000) == Health.Over) w.bad("Too much for food!");
+        }
+        case "Future" -> {
+            List<int> rates = [1, 2, 3, 4, 5, 6];
+            List<int> sums = forecast(account.balance(), rates, 10);
+            w.barChart("In 10 years, with 1% to 6% interest", rates.map(r -> r + "%"), sums.map(s -> s / 100.0));
+        }
+        default -> {
+            w.panel("New entry", () -> {
+                w.row(() -> {
+                    w.field("what", "What for?");
+                    w.field("amount", "How much?");
+                    w.choice("kind", "Kind", Kind.values().map(k -> k.toString()));
+                    w.button("Earn");
+                    w.button("Spend", "plain");
+                });
+            });
+            w.table(["What", "Kind", "Amount"], account.rows());
+        }
+    }
+}
+
+// What happens after a press. It gives back the page to show next.
+String react(Window w, Event e, mutate Account account, String page) {
+    if (["Money", "Budget", "Future"].contains(e.button)) return e.button;
+    if (e.pressed("Earn") || e.pressed("Spend")) {
+        int? amount = cents(e.text("amount"));
+        Kind kind = Kind.values().find(k -> k.toString() == e.text("kind")) ?: Kind.Other;
+        if (amount == null || amount <= 0) {
+            w.notice("Please type an amount, like 12.50");
+        } else {
+            try {
+                account.add(new Entry(e.text("what"), kind, e.pressed("Spend") ? - amount : amount));
+            } catch (TooMuch problem) {
+                w.notice(problem.getMessage());
+            }
+        }
+    }
+    return page;
+}
+
+// ---- everything together ----
+void run(Window w, Shared<Account> shared, int pause) {
+    AtomicBoolean open = new AtomicBoolean(true);
+    val bank = spawn(() -> {
+        while (open.get()) {
+            Thread.sleep(pause);
+            shared.with(a -> a.payInterest());
+        }
+    });
+    String page = "Money";
+    while (true) {
+        shared.with(a -> draw(w, a, page));
+        Event e = w.next(500);
+        if (e.isClosed()) break;
+        shared.with(a -> { page = react(w, e, mutate a, page); });
+    }
+    open.set(false);
+    bank.wait();
+}
+
+void main() throws String {
+    Account account = new Account();
+    if (fileExists("money.txt")) account.read(readFile("money.txt"));
+    Shared<Account> shared = new Shared<>(account);
+    run(new Window("Xoco Finance"), shared, 5000);
+    writeFile("money.txt", shared.with(a -> a.toText()));
+}

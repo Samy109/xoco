@@ -61,6 +61,8 @@ struct Owner<'a> {
     /// Inside the constructor of a class.
     making: bool,
     watch: bool,
+    /// Is a variable itself replaced, and not something in it?
+    whole: bool,
     seen: Seen,
     changed: Vec<LocalId>,
     /// Variables without a value at first.
@@ -106,6 +108,7 @@ pub fn checked(p: &Program, watch: bool) -> (Vec<Diag>, HashSet<LocalId>, Copied
         copied: HashSet::new(),
         making: true,
         watch,
+        whole: false,
         seen: Seen::default(),
         changed: vec![],
         later: HashSet::new(),
@@ -249,7 +252,7 @@ impl Owner<'_> {
             } else if at == span {
                 Diag::error("use-after-move", span, format!("{n} is given away in the first round of this loop, so it is gone in the next"))
                     .label("given away here, every round")
-                    .help("give away a copy instead: add `.clone()`")
+                    .help(format!("give away a copy instead: add `.clone()`; for a lambda, make the copy in front of it: `var mine = {}.clone()`", self.p.locals[id].name))
             } else {
                 Diag::error("use-after-move", span, format!("{n} was given away, so it cannot be used here"))
                     .label("used here, but it is gone")
@@ -402,11 +405,25 @@ impl Owner<'_> {
         }
     }
 
+    /// Is this something that `id` can point at: a part of what stays as it is while the function runs?
+    fn stays(&self, id: LocalId, e: &HExpr) -> bool {
+        match &e.kind {
+            HK::Null => true,
+            // `n = small ? n.left : n.right;`
+            HK::If(_, a, Some(b)) => self.stays(id, a) && self.stays(id, b),
+            HK::Block(ss, Some(e)) => ss.is_empty() && self.stays(id, e),
+            _ => e.is_place() && e.ty == self.p.locals[id].ty && e.root().is_some_and(|r| r == id || self.p.steady.contains(&r) || self.p.locals[r].mode == Mode::Read && matches!(self.p.locals[r].kind, LocalKind::Param | LocalKind::This)),
+        }
+    }
+    /// A variable that only points at what somebody else has.
+    fn points(&self, id: LocalId) -> bool {
+        self.p.locals[id].kind == LocalKind::Let && self.p.locals[id].mode == Mode::Read
+    }
     /// Change a value in place.
     fn mutate(&mut self, e: &HExpr) {
         if in_static(e) {
             let d = Diag::error("not-changeable", e.span, "this is a constant, so it can never change")
-                .help("work on a copy: `var mine = NAME.clone()`; or make it a `Shared(...)`, which can change");
+                .help("leave out `final` there to let it change, or work on a copy: `var mine = NAME.clone()`");
             return self.err(d);
         }
         if let Some(p) = self.path(e) {
@@ -463,6 +480,17 @@ impl Owner<'_> {
             let d = Diag::error("not-changeable", span, format!("this lambda cannot change {n}, which belongs to the code around it"))
                 .help("return the new value from the lambda, or keep it in a `Shared(...)` and change it with `.with { }`");
             self.err(d);
+            return;
+        }
+        if l.kind == LocalKind::Let && l.mode == Mode::Read && !self.whole {
+            let d = Diag::error("not-changeable", span, format!("{n} only points at what somebody else has, so it cannot be changed here"))
+                .note(l.span, "declared here")
+                .help("to change a copy, add `.clone()` there; to change the thing itself, mark the function with `mutate` and use its full name");
+            self.err(d);
+            return;
+        }
+        if l.name.starts_with("$is") && !self.whole {
+            self.err(Diag::error("not-changeable", span, "this is a copy of what `instanceof` looked at, so changing it would do nothing").note(l.span, "the copy").help("put `instanceof` first in an `if`, or look at a variable with it"));
             return;
         }
         if l.mutable {
@@ -807,7 +835,7 @@ impl Owner<'_> {
                 self.st.moved.insert((*id, vec![]), self.p.locals[*id].span);
             }
             HStmt::Let(id, e) => {
-                self.value(e);
+                if self.points(*id) { self.read(e) } else { self.value(e) }
                 self.fresh(&[*id]);
             }
             HStmt::LetTuple(ids, e) => {
@@ -818,11 +846,47 @@ impl Owner<'_> {
                 if e.is_place() { self.read(e) } else { self.value(e) }
             }
             HStmt::Assign { target, op, value, span } => {
-                self.value(value);
+                let cursor = match &target.kind {
+                    HK::Var { id, .. } if self.points(*id) => Some(*id),
+                    _ => None,
+                };
+                match cursor {
+                    Some(_) if matches!(value.kind, HK::Null) => {}
+                    Some(id) => {
+                        let stays = self.stays(id, value);
+                        if stays {
+                            self.read(value);
+                        } else {
+                            let n = self.p.locals[id].name.clone();
+                            let d = Diag::error("borrowed", value.span, format!("`{n}` only points at something that stays where it is, so it cannot hold this")).note(self.p.locals[id].span, "declared here").help(format!("let `{n}` start with a copy of its own: add `.clone()` where it is declared"));
+                            self.err(d);
+                        }
+                    }
+                    None => self.value(value),
+                }
+                // `final List<Integer> xs` stays the same list.
+                let at = match &target.kind {
+                    HK::Var { id, .. } => Some((self.p.locals[*id].span, self.p.locals[*id].name.clone(), self.later.contains(id))),
+                    HK::Field(b, a, i) => {
+                        let f = &self.p.adts[*a].variants[0].fields[*i];
+                        Some((f.span, f.name.clone(), f.late && self.begins == Some(f.from) && matches!(b.kind, HK::Var { .. })))
+                    }
+                    _ => None,
+                };
+                if let Some((at, n, first)) = at {
+                    if self.p.finals.contains(&at) && !first {
+                        let d = Diag::error("not-changeable", target.span, format!("`{n}` is `final`, so it stays the same one"))
+                            .note(at, "declared here")
+                            .help(format!("change what is in it, as in `{n}.add(...)`, or leave out `final`"));
+                        self.err(d);
+                    }
+                }
                 if let (HK::Var { id, .. }, None) = (&target.kind, op) {
                     let first = self.later.contains(id) && !self.p.locals[*id].mutable && !self.captured.last().is_some_and(|c| c.contains(id));
                     if !first {
+                        self.whole = true;
                         self.may_change(*id, target.span);
+                        self.whole = false;
                     } else if !self.st.given.insert(*id) && !self.st.dead {
                         let n = &self.p.locals[*id];
                         let d = Diag::error("not-changeable", target.span, format!("`{}` may already have a value here", n.name))

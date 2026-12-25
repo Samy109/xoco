@@ -51,8 +51,12 @@ pub fn start(files: &'static [&'static str], main: fn()) {
     while *n > 0 {
         n = TASKS.1.wait(n).unwrap();
     }
+    drop(n);
+    if let Some(f) = AT_END.get() { f() }
     flush();
 }
+/// What a window still has to do when the program is ready.
+static AT_END: OnceLock<fn()> = OnceLock::new();
 #[cold]
 #[inline(never)]
 pub fn fail(msg: &str, loc: usize) -> ! {
@@ -134,6 +138,11 @@ pub trait XOrd {
     /// Does a `compareTo` that somebody wrote decide?
     const OWN: bool = true;
     fn xcmp(&self, o: &Self) -> Ordering;
+}
+
+/// `SortedSet()` that nobody put anything into.
+impl XOrd for () {
+    fn xcmp(&self, _: &Self) -> Ordering { Ordering::Equal }
 }
 
 fn text<T: XShow + ?Sized>(v: &T) -> String {
@@ -407,6 +416,8 @@ pub fn same<A, B>(a: A) -> B {
 enum Text {
     Static(&'static str),
     Heap(Arc<str>),
+    /// Made piece by piece with `+=` or a `StringBuilder`, with room for more.
+    Grown(Arc<String>),
 }
 /// Immutable, shared text. Remembers whether it is plain ASCII, which makes
 /// `size` and `s[i]` instant.
@@ -429,6 +440,7 @@ impl XStr {
         match &self.t {
             Text::Static(s) => s,
             Text::Heap(s) => s,
+            Text::Grown(s) => s.as_str(),
         }
     }
 }
@@ -451,6 +463,23 @@ pub fn str_add(a: &XStr, b: &XStr) -> XStr {
     s.push_str(x);
     s.push_str(y);
     XStr { t: Text::Heap(s.into()), ascii: a.ascii && b.ascii }
+}
+/// `a += b`: only copies `a` if somebody else has it too, or its room is full.
+pub fn str_push(a: &mut XStr, b: &XStr) {
+    let ascii = a.ascii && b.ascii;
+    if let Text::Grown(s) = &mut a.t {
+        if let Some(s) = Arc::get_mut(s) {
+            s.push_str(b.as_str());
+            a.ascii = ascii;
+            return;
+        }
+    }
+    let (x, y) = (a.as_str(), b.as_str());
+    if x.len() + y.len() < 48 { return *a = str_add(a, b); }
+    let mut s = String::with_capacity((x.len() + y.len()) * 2);
+    s.push_str(x);
+    s.push_str(y);
+    *a = XStr { t: Text::Grown(Arc::new(s)), ascii };
 }
 pub fn str_size(s: &XStr) -> i64 { if s.ascii { s.as_str().len() as i64 } else { s.as_str().chars().count() as i64 } }
 pub fn str_isEmpty(s: &XStr) -> bool { s.as_str().is_empty() }
@@ -941,6 +970,36 @@ pub fn fn_readLine() -> Option<XStr> {
 pub fn fn_ask(q: &XStr) -> XStr { write_out(q.as_str()); fn_readLine().unwrap_or(lit("")) }
 pub fn fn_args() -> Vec<XStr> { std::env::args().skip(1).map(owned).collect() }
 pub fn fn_clock() -> f64 { START.elapsed().as_secs_f64() }
+type Held = std::collections::HashMap<String, (u64, usize)>;
+static KEYS: (Mutex<Option<Held>>, Condvar) = (Mutex::new(None), Condvar::new());
+/// `synchronized`: one thread at a time per key, and the same one may come in again.
+pub fn fn_x_enter(key: &XStr) {
+    let me = ME.with(|m| *m);
+    let mut g = KEYS.0.lock().unwrap();
+    loop {
+        match g.get_or_insert_default().get_mut(key.as_str()) {
+            Some((who, n)) if *who == me => return *n += 1,
+            Some(_) => g = KEYS.1.wait(g).unwrap(),
+            None => break,
+        }
+    }
+    g.get_or_insert_default().insert(key.as_str().to_string(), (me, 1));
+}
+pub fn fn_x_env(name: &XStr) -> Option<XStr> { std::env::var(name.as_str()).ok().map(owned) }
+pub fn fn_x_leave(key: &XStr) {
+    let me = ME.with(|m| *m);
+    let mut g = KEYS.0.lock().unwrap();
+    let all = g.get_or_insert_default();
+    if let Some((who, n)) = all.get_mut(key.as_str()) {
+        if *who == me {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(key.as_str());
+                KEYS.1.notify_all();
+            }
+        }
+    }
+}
 pub fn fn_x_now() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     match SystemTime::now().duration_since(UNIX_EPOCH) { Ok(d) => d.as_millis() as i64, Err(e) => -(e.duration().as_millis() as i64) }

@@ -337,14 +337,64 @@ Both ways make the same program, so take the one you like. Most things also have
 | `dogs.sort(Comparator.comparing(Dog::getName))` | `dogs.sortBy { it.name }` |
 | `LocalDate`, `LocalDateTime` | `Date`, `DateTime` from `import time` |
 | `Optional<Dog>` | `Dog?` |
-| `synchronized`, `AtomicInteger` | `Shared` |
+| `synchronized`, `AtomicInteger`, `ReentrantLock`, `ConcurrentHashMap` | `Shared` |
+| `new Thread(() -> ...).start()`, `Executors.newFixedThreadPool(4)`, `Future` | `spawn { ... }`, `Task` |
+| `BlockingQueue` | `Channel` |
+| `new Scanner(System.in)`, `new BufferedReader(...)` | `readLine()`, `ask("...")` |
+| `Files.readString(Path.of("a.txt"))`, `FileWriter` | `readFile("a.txt")`, `writeFile("a.txt", text)` |
 
-Three things are stricter than in Java, and they are what keeps a program safe: a function that changes
-its object says `mutate`, a function that can fail says `throws`, also for a `RuntimeException`, and
-`Integer.parseInt` gives an `Int?`, because the text might not be a number.
+These work as in Java, too: `static` values that change, `static { }` blocks, enums with fields and
+functions, `Iterator` and `Iterable`, `Optional`, anonymous classes, generic classes inside each other,
+`a = b = 0`, `while ((line = in.readLine()) != null)`, and functions that give back `this`. `Integer.parseInt`
+gives an `Int?`, because the text might not be a number, or throws a `NumberFormatException` when you catch one.
 
-What is not there, on purpose: a garbage collector, changeable `static` values, and `null` where the
-type does not say `?`. There is also no `Object` or `Any`: when a list holds different things, give them
+Four things are stricter than in Java, and they are what keeps a program safe:
+
+- A function that changes its object says `mutate`.
+- A function that can fail says `throws`, also for a `RuntimeException`. Whoever calls it catches the
+  problem, or says `throws` too.
+- `null` only fits where the type says `?`.
+- An object has one owner. To put it into a second place, give it away or take a copy: `dog.clone()`.
+
+```xoco
+class Ticket {
+    static int made = 0;
+    int number;
+    Ticket() { number = ++made; }
+}
+
+class Countdown implements Iterable<Integer> {
+    private int from;
+    Countdown(int from) { this.from = from; }
+    public Iterator<Integer> iterator() {
+        return new Iterator<Integer>() {
+            int next = from;
+            public boolean hasNext() { return next > 0; }
+            public Integer next() { return next--; }
+        };
+    }
+}
+
+void main() throws InterruptedException {
+    for (int i = 0; i < 3; i++) new Ticket();
+    System.out.println("tickets: " + Ticket.made);
+    for (int n : new Countdown(3)) System.out.print(n + " ");
+    System.out.println();
+
+    ExecutorService pool = Executors.newFixedThreadPool(4);
+    Future<Integer> sum = pool.submit(() -> 20 + 22);
+    System.out.println(sum.get());
+    pool.shutdown();
+}
+```
+```text
+tickets: 3
+3 2 1 
+42
+```
+
+What is not there, on purpose: a garbage collector, `wait` and `notify`, reflection, and regular
+expressions (they are a [library](LIBRARIES.md)). There is also no `Object` or `Any`: when a list holds different things, give them
 an interface or a parent class together, as in chapter 8, and write `List<Animal>`.
 
 ## 6. Lists, maps and sets
@@ -1222,7 +1272,8 @@ mean: `shapes.area(...)`.
 
 ### What comes with Xoco
 
-Two files are always there: `collections` (chapter 6) and `time`, for days and clocks:
+Three files are always there: `collections` (chapter 6), `ui` for windows, drawings and 3D (chapter 15),
+and `time`, for days and clocks:
 
 ```xoco
 import time
@@ -1350,9 +1401,156 @@ These come up most, and all have a short answer:
 | using `toys` after `keep(own toys)` | it was given away | `keep(toys.clone())` |
 | `half(3)` for a function with `throws` | somebody has to deal with the problem | `try { half(3) } catch (e) { 0 }` |
 | `"42".toInt()` where an `Int` is needed | the text might not be a number | `"42".toInt() ?: 0` |
+| `result = half(3)` in `main` | `main` does not say `throws` | `function main() throws String`, or catch it |
 | `list.map { half(it) }` when `half` can fail | inside `{ ... }` nobody deals with the problem | `list.map { try { half(it) } catch (e) { 0 } }` |
 | `val all: List<Any> = [Cat(), Dog()]` | there is no `Any` | `val all: List<Animal> = [Cat(), Dog()]` |
 | `function half(n: Int): Int` with a `throw` in it | the first line must say so | `function half(n: Int): Int throws String` |
+
+## 15. Windows, drawings and 3D
+
+`import ui` brings three things: `Window` with buttons and fields, `Canvas` for 2D drawings and games,
+and `World` for 3D. Nothing has to be installed for them.
+
+### Windows
+
+You draw a window from top to bottom. `next()` shows it and waits until somebody does something.
+
+```xoco
+import ui
+
+function main() {
+    val w = Window("Counter")
+    var n = 0
+    while (true) {
+        w.clear()
+        w.card("Count", "$n")
+        w.row {
+            w.button("More")
+            w.button("Reset", "danger")
+        }
+        val e = w.next()
+        if (e.isClosed()) break
+        if (e.pressed("More")) n += 1
+        if (e.pressed("Reset")) n = 0
+    }
+}
+```
+```text
+```
+
+| What | How |
+|---|---|
+| Text | `heading`, `text`, `small`, `good`, `bad`, `card(label, value)`, `line()`, `link`, `image(path)` |
+| Fields | `field(name, label)`, `area`, `password`, `day`, `slider`, `check`, `choice`, `radio`, `colorField`, `file` |
+| Things to press | `button(name)`, `tabs(names, open)`, `table(head, rows, pick)` |
+| Charts | `lineChart`, `barChart`, `pieChart`, `bar(label, part)` |
+| Where things go | `row { }`, `panel(title) { }`, `split({ left }, { rest })`, `color("green")` |
+| What happened | `e.pressed(name)`, `e.changed(name)`, `e.text(field)`, `e.number(field)`, `e.isOn(field)`, `e.row()`, `e.isClosed()` |
+| Small windows | `say(message)`, `confirm(question)`, `ask(question)`, `notice(message)` |
+
+`w.next(500)` also goes on after half a second when nobody does anything, to show something new.
+A test needs no person: `w.press("More")` presses, and `w.page()` is what stands in the window.
+
+```xoco
+import ui
+
+function greet(w: Window) {
+    w.field("name", "Your name")
+    w.button("Hello")
+    val e = w.next()
+    w.clear()
+    w.text("Hello, ${e.text("name")}!")
+}
+
+function main() {
+    val w = Window("Hello")
+    w.press("Hello", ["name": "Ada"])
+    greet(w)
+    println(w.page())
+}
+```
+```text
+Hello, Ada!
+```
+
+### Drawings and games
+
+On a `Canvas`, `x` goes to the right and `y` goes down. `frame()` shows the picture and waits for the
+next one, 60 times a second, until somebody closes the window.
+
+```xoco
+import ui
+
+function main() {
+    val g = Canvas("Move me", 600, 400)
+    var x = 300.0
+    while (g.frame()) {
+        if (g.isDown("left")) x -= 5
+        if (g.isDown("right")) x += 5
+        g.clear("#102030")
+        g.setColor("orange")
+        g.fillCircle(x, 200, 20)
+        g.setColor("white")
+        g.drawText("Use the arrow keys", 300, 40, "center")
+    }
+}
+```
+```text
+```
+
+| What | How |
+|---|---|
+| Forms | `fillRect`, `drawRect`, `fillCircle`, `drawCircle`, `fillOval`, `drawOval`, `drawLine`, `fillPolygon`, `drawPolygon` |
+| Text and pictures | `drawText(text, x, y, align)`, `drawImage(path, x, y)` |
+| How it looks | `clear(color)`, `setColor`, `setAlpha`, `setWidth`, `setFont(size)` |
+| Turning the paper | `save()`, `translate`, `rotate(degrees)`, `scale`, `restore()` |
+| Keys and mouse | `isDown(key)`, `wasPressed(key)`, `mouseX()`, `mouseY()`, `mouseDown()`, `clicked()`, `wheel()` |
+| More | `delta()`, `beep(pitch, milliseconds)`, `play(path)`, `close()` |
+
+### 3D
+
+In a `World`, `x` goes to the right, `y` goes **up**, and `z` comes towards you. Shapes stay until you
+`remove()` them, so make them once and move them in the loop.
+
+```xoco
+import ui
+
+function main() {
+    val w = World("Planets")
+    w.sky("#05070f")
+    w.daylight(0.1)
+    val sun = w.sphere(1, "gold")
+    sun.setGlow(1)
+    w.lamp("white", 3)
+    val earth = w.sphere(0.4, "dodgerblue")
+    val moon = w.sphere(0.12, "silver")
+    moon.attachTo(earth)
+    moon.moveTo(0.8, 0, 0)
+    w.camera(0, 4, 8)
+    w.orbit()                       // the mouse turns it
+    var time = 0.0
+    while (w.frame()) {
+        time += w.delta()
+        earth.moveTo(time.cos() * 3, 0, time.sin() * 3)
+        earth.turn(0, 2, 0)
+    }
+    println(earth.distance(sun).format(1))
+}
+```
+```text
+3.0
+```
+
+| What | How |
+|---|---|
+| Shapes | `box`, `sphere`, `cylinder`, `cone`, `ring`, `ground`, `mesh(points, corners)`, `model("ship.obj")`, `group()` |
+| Moving | `moveTo`, `move`, `turnTo`, `turn`, `forward`, `resize`, `stretch`, `attachTo(other)` |
+| Looks | `setColor`, `setPicture(path)`, `setShine`, `setGlow`, `setAlpha`, `hide()`, `show()` |
+| Light | `sun(x, y, z, bright)` with shadows, `lamp(color, bright)`, `daylight`, `sky`, `fog` |
+| Looking | `camera(x, y, z, atX, atY, atZ)`, `lens(degrees)`, `orbit()` |
+| Playing | `touches(other)`, `distance(other)`, `w.clicked() && w.hit(shape)`, and keys and mouse as in 2D |
+
+`drawText` and the other drawing functions work in a `World` too: they draw on the glass in front of it.
 
 Bigger programs are in the [examples](../examples/) folder. The exact rules are in
 [DESIGN.md](DESIGN.md).

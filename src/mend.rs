@@ -128,7 +128,7 @@ fn tries(l: &str) -> Vec<String> {
             }
         }
         let opens_block = upto.trim_end().ends_with('{');
-        if opens_block {
+        if opens_block && !open.is_empty() {
             open.remove(0);
         }
         let done = format!("{upto}{}", open.iter().rev().collect::<String>());

@@ -1,0 +1,543 @@
+// `import ui`: windows with buttons and fields, 2D drawings and games, and 3D worlds.
+
+private function safe(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+/// For one line of a message to the window.
+private function flat(text: String): String = text.replace("\t", " ").replace("\n", " ")
+
+/// What somebody did in a window.
+class Event(private val parts: List<String>) {
+    private function value(name: String): String {
+        var i = 0
+        while (i + 1 < parts.size) {
+            if (parts[i] == name) return parts[i + 1]
+            i += 2
+        }
+        return ""
+    }
+
+    /// The button that was pressed, or "" when there was none.
+    val button: String = parts.size > 1 && parts[0] == "button" ? parts[1] : ""
+
+    /// Did somebody close the window?
+    function isClosed(): Bool = parts.size == 1
+
+    /// Was this button, tab or table pressed?
+    function pressed(name: String): Bool = button == name
+
+    /// Was this slider, check box or choice changed?
+    function changed(name: String): Bool = value("changed") == name
+
+    /// What is in a field, without spaces around it.
+    function text(field: String): String = value("." + field).trim()
+
+    /// The number in a field, or `null` when there is no number in it.
+    function number(field: String): Float? = text(field).replace(",", ".").toFloat()
+
+    /// Is this box checked?
+    function isOn(field: String): Bool = text(field) == "true"
+
+    /// Which row of a table was pressed, from 0. -1 when it was something else.
+    function row(): Int = value("row").toInt() ?: -1
+}
+
+/// A window with text, fields and buttons. Draw into it, and `next()` shows it and waits until
+/// somebody does something.
+class Window(title: String, width: Int = 920, height: Int = 760) {
+    private val id: Int = $uiOpen(0, title, width, height)
+
+    private function put(html: String, said: String = "") { $uiAdd(id, html, said) }
+
+    /// Start again with an empty window.
+    function clear() { $uiClear(id) }
+
+    /// A line of text.
+    function text(line: String) { put("<p>${safe(line)}</p>", line) }
+
+    /// Small print.
+    function small(line: String) { put("<p class=dim>${safe(line)}</p>", line) }
+
+    /// Good news, in green.
+    function good(line: String) { put("<p class=good>${safe(line)}</p>", line) }
+
+    /// A warning, in red.
+    function bad(line: String) { put("<p class=bad>${safe(line)}</p>", line) }
+
+    /// A title above a part of the window.
+    function heading(line: String) { put("<h2>${safe(line)}</h2>", line) }
+
+    /// A thin line across the window.
+    function line() { put("<hr>") }
+
+    /// A big value with a small name above it.
+    function card(label: String, value: String) { put("<div class=card><span>${safe(label)}</span><b>${safe(value)}</b></div>", "$label: $value") }
+
+    /// A picture from a file.
+    function image(path: String, width: Int = 0) { put("<img src=\"${$uiFile(id, path)}\" alt=\"\"${width > 0 ? " width=$width" : ""}>", "[picture $path]") }
+
+    /// A link that opens in the browser.
+    function link(text: String, address: String) { put("<a href=\"${safe(address.startsWith("https://") || address.startsWith("http://") ? address : "https://" + address)}\" target=_blank rel=noreferrer>${safe(text)}</a>", text) }
+
+    // ---- fields ----
+
+    private function input(name: String, label: String, more: String) {
+        put("<label>${safe(label)}<input name=\"${safe(name)}\" autocomplete=off $more></label>", "[$label]")
+    }
+
+    /// A line to type in. `event.text(name)` is what was typed.
+    function field(name: String, label: String, value: String = "") { input(name, label, "type=text value=\"${safe(value)}\"") }
+
+    /// A line to type in that shows only dots.
+    function password(name: String, label: String) { input(name, label, "type=password value=\"\"") }
+
+    /// A day from a calendar. `event.text(name)` looks like `2026-12-24`.
+    function day(name: String, label: String, value: String = "") { input(name, label, "type=date value=\"${safe(value)}\"") }
+
+    /// A color. `event.text(name)` looks like `#ff8800`.
+    function colorField(name: String, label: String, value: String = "#4f46e5") { input(name, label, "type=color value=\"${safe(value)}\"") }
+
+    /// A text file from this computer. `event.text(name)` is what is in it.
+    function file(name: String, label: String) { input(name, label, "type=file") }
+
+    /// Room for many lines of text.
+    function area(name: String, label: String, value: String = "") {
+        put("<label>${safe(label)}<textarea name=\"${safe(name)}\">${safe(value)}</textarea></label>", "[$label]")
+    }
+
+    /// A number to pull with the mouse, from `low` to `high`.
+    function slider(name: String, label: String, low: Int, high: Int, value: Int) {
+        put("<label>${safe(label)} <output>$value</output><input type=range name=\"${safe(name)}\" min=$low max=$high value=$value></label>", "[$label $value]")
+    }
+
+    /// A box to check. `event.isOn(name)` says if it is.
+    function check(name: String, label: String, on: Bool = false) {
+        put("<label class=check><input type=checkbox name=\"${safe(name)}\"${on ? " checked" : ""}>${safe(label)}</label>", "[${on ? "x" : " "}] $label")
+    }
+
+    /// One of a list that opens. `event.text(name)` is what was picked.
+    function choice(name: String, label: String, options: List<String>, picked: String = "") {
+        val all = options.map { "<option${it == picked ? " selected" : ""}>${safe(it)}</option>" }.joinToString("")
+        put("<label>${safe(label)}<select name=\"${safe(name)}\">$all</select></label>", "[$label]")
+    }
+
+    /// One of a few that all can be seen.
+    function radio(name: String, label: String, options: List<String>, picked: String = "") {
+        val all = options.map { "<label class=check><input type=radio name=\"${safe(name)}\" value=\"${safe(it)}\"${it == picked ? " checked" : ""}>${safe(it)}</label>" }.joinToString("")
+        put("<fieldset><legend>${safe(label)}</legend>$all</fieldset>", "[$label]")
+    }
+
+    // ---- things to press ----
+
+    /// Something to press. `event.pressed(name)` says if it was this one. `look` can be `"plain"` or `"danger"`.
+    function button(name: String, look: String = "") { put("<button class=\"${safe(look)}\" value=\"${safe(name)}\">${safe(name)}</button>", "($name)") }
+
+    /// Pages to choose from. `open` is the one that can be seen now; a press gives an event with its name.
+    function tabs(names: List<String>, open: String) {
+        val all = names.map { "<button${it == open ? " class=on" : ""} value=\"${safe(it)}\">${safe(it)}</button>" }.joinToString("")
+        put("<nav class=tabs>$all</nav>", names.map { it == open ? "<$it>" : it }.joinToString(" "))
+    }
+
+    // ---- lists and charts ----
+
+    /// Rows and columns. With `pick`, a row can be pressed: `event.pressed(pick)`, and `event.row()` says which.
+    function table(head: List<String>, rows: List<List<String>>, pick: String = "") {
+        val top = head.map { "<th>${safe(it)}</th>" }.joinToString("")
+        val all = rows.mapIndexed { i, row -> "<tr${pick != "" ? " data-row=$i data-pick=\"${safe(pick)}\" tabindex=0" : ""}>" + row.map { "<td>${safe(it)}</td>" }.joinToString("") + "</tr>" }.joinToString("")
+        put("<div class=wide><table><tr>$top</tr>$all</table></div>", ([head.joinToString(" | ")] + rows.map { it.joinToString(" | ") }).joinToString("\n"))
+    }
+
+    /// How full something is, from 0.0 to 1.0. More than 1.0 is red.
+    function bar(label: String, part: Float) {
+        val wide = max(0.0, min(1.0, part)) * 100.0
+        put("<div class=\"bar${part > 1.0 ? " full" : ""}\"><span class=dim>${safe(label)}</span><div><i style=\"width:${wide.format(1)}%\"></i></div></div>", "$label ${(part * 100.0).format(0)}%")
+    }
+
+    private function chart(kind: String, title: String, names: List<String>, values: List<Float>) {
+        val numbers = values.map { it.toString() }.joinToString(" ")
+        put("<figure data-chart=$kind data-names=\"${safe(names.map { flat(it) }.joinToString("\n"))}\" data-values=\"$numbers\"><figcaption>${safe(title)}</figcaption></figure>", "[$title: $numbers]")
+    }
+
+    /// How something went on, as a line.
+    function lineChart(title: String, names: List<String>, values: List<Float>) { chart("line", title, names, values) }
+
+    /// Values next to each other, as columns.
+    function barChart(title: String, names: List<String>, values: List<Float>) { chart("bar", title, names, values) }
+
+    /// Parts of a whole.
+    function pieChart(title: String, names: List<String>, values: List<Float>) { chart("pie", title, names, values) }
+
+    // ---- where things go ----
+
+    /// Everything inside stands next to each other.
+    function row(inside: () -> Unit) {
+        put("<div class=row>")
+        inside()
+        put("</div>")
+    }
+
+    /// A box around everything inside.
+    function panel(title: String, inside: () -> Unit) {
+        put("<section class=panel><h2>${safe(title)}</h2>", title)
+        inside()
+        put("</section>")
+    }
+
+    /// A narrow part on the left, for a menu, and the rest next to it.
+    function split(left: () -> Unit, rest: () -> Unit) {
+        put("<div class=split><div class=side>")
+        left()
+        put("</div><div class=rest>")
+        rest()
+        put("</div></div>")
+    }
+
+    /// The color of buttons and bars, like `"green"` or `"#0e9f8e"`.
+    function color(color: String) { $uiSend(id, "C" + flat(color), true) }
+
+    // ---- showing it ----
+
+    /// Everything that is in the window as text, for tests.
+    function page(): String = $uiWords(id)
+
+    /// Show what was drawn and go on at once.
+    function show() { $uiShow(id) }
+
+    /// Show the window and wait until somebody does something. With `wait`, it goes on after that
+    /// many milliseconds with an event without a button: a good moment to draw something new.
+    function next(wait: Int = 0): Event {
+        $uiShow(id)
+        return Event($uiNext(id, wait))
+    }
+
+    /// Close the window.
+    function close() { $uiClose(id) }
+
+    // ---- small windows on top ----
+
+    /// Show a message, and wait until somebody has read it.
+    function say(message: String) {
+        $uiShow(id)
+        $uiSend(id, "Mok\t" + message.replace("\t", " ").replace("\n", "\\n"), false)
+        val _ = answer()
+    }
+
+    /// Ask something with Yes and No.
+    function confirm(question: String): Bool {
+        $uiShow(id)
+        $uiSend(id, "Myes\t" + question.replace("\t", " ").replace("\n", "\\n"), false)
+        return answer().button == "\$ok"
+    }
+
+    /// Ask for a line of text. `null` when somebody presses Cancel.
+    function ask(question: String, value: String = ""): String? {
+        $uiShow(id)
+        $uiSend(id, "Mtext\t" + question.replace("\t", " ").replace("\n", "\\n") + "\t" + flat(value), false)
+        val a = answer()
+        return a.button == "\$ok" ? a.text("\$text") : null
+    }
+
+    private function answer(): Event {
+        while (true) {
+            val e = Event($uiNext(id, 0))
+            if (e.isClosed() || e.button == "\$ok" || e.button == "\$no") return e
+        }
+    }
+
+    /// A short message in the corner that goes away by itself.
+    function notice(message: String) { $uiSend(id, "N" + message, false) }
+
+    /// Play a sound file.
+    function play(path: String) { $uiSend(id, "Y" + $uiFile(id, path), false) }
+
+    // ---- for tests ----
+
+    /// Press a button without a person: `window.press("Add", ["amount": "5"])`. Answer a question
+    /// with `answerWith(...)`.
+    function press(button: String, fields: Map<String, String> = [:]) {
+        var all = ["button", button]
+        for ((k, v) in fields) {
+            all.add("." + k)
+            all.add(v)
+        }
+        $uiPress(id, all)
+    }
+
+    /// Answer the next question without a person: OK or Yes with some text, or `null` for No.
+    function answerWith(text: String?) {
+        if (text != null) $uiPress(id, ["button", "\$ok", ".\$text", text]) else $uiPress(id, ["button", "\$no"])
+    }
+}
+
+/// What a drawing and a 3D world have in common: pictures one after the other, keys and the mouse.
+abstract class Screen(protected val id: Int, private val world: Bool) {
+    private function op(text: String) { $uiAdd(id, text + "\n", "") }
+
+    // ---- one picture after the other ----
+
+    /// Show the picture, and wait until it is time for the next one. False when the window is closed:
+    /// `while (g.frame()) { ... }`
+    function frame(fps: Int = 60): Bool = $uiFrame(id, fps, world)
+
+    /// Is the window still there?
+    function isOpen(): Bool = $uiIsOpen(id)
+
+    /// Close the window.
+    function close() { $uiClose(id) }
+
+    /// Seconds since the last picture, for movements that are always as fast.
+    function delta(): Float = $uiMouse(id, 6)
+
+    // ---- keys and the mouse ----
+
+    /// Is this key held down? `"left"`, `"right"`, `"up"`, `"down"`, `"space"`, `"enter"`, `"a"`...
+    function isDown(key: String): Bool = $uiKey(id, key, 0)
+
+    /// Was this key pressed since the last picture?
+    function wasPressed(key: String): Bool = $uiKey(id, key, 1)
+
+    /// All keys that were pressed since the last picture.
+    function pressedKeys(): List<String> = $uiKeys(id)
+
+    /// Where the mouse is.
+    function mouseX(): Float = $uiMouse(id, 0)
+    function mouseY(): Float = $uiMouse(id, 1)
+
+    /// Is the mouse button held down?
+    function mouseDown(): Bool = $uiMouse(id, 2) > 0.0
+
+    /// Was the mouse button pressed since the last picture?
+    function clicked(): Bool = $uiMouse(id, 3) > 0.0
+
+    /// How far the wheel of the mouse turned since the last picture. Up is less than 0.
+    function wheel(): Float = $uiMouse(id, 4)
+
+    // ---- sound ----
+
+    /// A tone: 440 is an A.
+    function beep(pitch: Int = 440, milliseconds: Int = 120, loud: Float = 0.2) { $uiSend(id, "B$pitch\t$milliseconds\t$loud", false) }
+
+    /// Play a sound file.
+    function play(path: String) { $uiSend(id, "Y" + $uiFile(id, path), false) }
+
+    // ---- drawing ----
+
+    /// The color for everything after this: `"red"`, `"#ff8800"`, `"rgb(255 0 0 / 50%)"`.
+    function setColor(color: String) { op("c\t" + flat(color)) }
+
+    /// How well it can be seen, from 0.0 to 1.0.
+    function setAlpha(alpha: Float) { op("a\t$alpha") }
+
+    /// How thick lines are.
+    function setWidth(width: Float) { op("w\t$width") }
+
+    /// How big letters are.
+    function setFont(size: Float) { op("f\t$size") }
+
+    function fillRect(x: Float, y: Float, width: Float, height: Float) { op("R\t$x\t$y\t$width\t$height") }
+    function drawRect(x: Float, y: Float, width: Float, height: Float) { op("r\t$x\t$y\t$width\t$height") }
+    function fillOval(x: Float, y: Float, width: Float, height: Float) { op("O\t$x\t$y\t$width\t$height") }
+    function drawOval(x: Float, y: Float, width: Float, height: Float) { op("o\t$x\t$y\t$width\t$height") }
+
+    /// A circle around the point `x`, `y`.
+    function fillCircle(x: Float, y: Float, radius: Float) { fillOval(x - radius, y - radius, radius * 2.0, radius * 2.0) }
+    function drawCircle(x: Float, y: Float, radius: Float) { drawOval(x - radius, y - radius, radius * 2.0, radius * 2.0) }
+    function drawLine(x: Float, y: Float, x2: Float, y2: Float) { op("l\t$x\t$y\t$x2\t$y2") }
+
+    /// Text. `align` is `"left"`, `"center"` or `"right"`.
+    function drawText(text: String, x: Float, y: Float, align: String = "left") { op("t\t$x\t$y\t${flat(text)}\t${flat(align)}") }
+
+    /// A form with corners: x, y, x, y and so on.
+    function fillPolygon(points: List<Float>) { op("P\t" + points.map { it.toString() }.joinToString("\t")) }
+    function drawPolygon(points: List<Float>) { op("p\t" + points.map { it.toString() }.joinToString("\t")) }
+
+    /// A picture from a file. Without a size it is as big as it is.
+    function drawImage(path: String, x: Float, y: Float, width: Float = 0.0, height: Float = 0.0) { op("i\t${$uiFile(id, path)}\t$x\t$y\t$width\t$height") }
+
+    // ---- turning the paper ----
+
+    /// Remember how the paper lies, and `restore()` puts it back.
+    function save() { op("(") }
+    function restore() { op(")") }
+    function translate(x: Float, y: Float) { op(">\t$x\t$y") }
+
+    /// Turn the paper, in degrees.
+    function rotate(degrees: Float) { op("@\t$degrees") }
+    function scale(x: Float, y: Float) { op("*\t$x\t$y") }
+
+    // ---- for tests ----
+
+    /// What was drawn since the last picture, one line each, like `fillRect 10 20 100 50`.
+    function drawing(): String = $uiDrawn(id)
+
+    /// Press a key without a person.
+    function press(key: String) { $uiPress(id, ["\$key", key]) }
+    function release(key: String) { $uiPress(id, ["\$up", key]) }
+
+    /// Click without a person.
+    function click(x: Float, y: Float) { $uiPress(id, ["\$mouse", x.toString(), y.toString()]) }
+}
+
+/// A 2D drawing. x goes to the right and y goes down, both from the corner at the top left.
+class Canvas(title: String, val width: Int = 800, val height: Int = 600) : Screen($uiOpen(1, title, width, height), false) {
+    /// Paint everything in one color.
+    function clear(color: String = "white") { $uiAdd(id, "C\t" + flat(color) + "\n", "") }
+}
+
+/// Something in a 3D world. x goes to the right, y goes up, and z comes towards you.
+class Shape(private val world: Int, private val id: Int) {
+    private function tell(what: String, value: String) { $uiSend(world, "=$id\t$what\t${flat(value)}", true) }
+
+    function x(): Float = $uiGet(world, id, 0, 0)
+    function y(): Float = $uiGet(world, id, 0, 1)
+    function z(): Float = $uiGet(world, id, 0, 2)
+
+    /// Put it somewhere.
+    function moveTo(x: Float, y: Float, z: Float) { $uiSet(world, id, 0, x, y, z, false) }
+
+    /// Move it from where it is.
+    function move(x: Float, y: Float, z: Float) { $uiSet(world, id, 0, x, y, z, true) }
+
+    /// How it is turned, in degrees, around the lines that go right, up, and towards you.
+    function turnTo(x: Float, y: Float, z: Float) { $uiSet(world, id, 1, x, y, z, false) }
+
+    /// Turn it further.
+    function turn(x: Float, y: Float, z: Float) { $uiSet(world, id, 1, x, y, z, true) }
+
+    /// How it is turned around the line that goes up.
+    function direction(): Float = $uiGet(world, id, 1, 1)
+
+    /// Move it the way it looks: `turnTo(0, 0, 0)` looks away from you.
+    function forward(far: Float) {
+        val a = direction() * 0.017453292519943295
+        move(-a.sin() * far, 0.0, -a.cos() * far)
+    }
+
+    /// 1.0 is as big as it was made, 2.0 twice as big.
+    function resize(size: Float) { $uiSet(world, id, 2, size, size, size, false) }
+    function stretch(x: Float, y: Float, z: Float) { $uiSet(world, id, 2, x, y, z, false) }
+
+    function setColor(color: String) { tell("color", color) }
+
+    /// A picture from a file all over it.
+    function setPicture(path: String) { tell("pic", $uiFile(world, path)) }
+
+    /// 0.0 is dull and 1.0 is like glass.
+    function setShine(shine: Float) { tell("shine", "$shine") }
+
+    /// Light of its own. For a lamp: how bright it is.
+    function setGlow(glow: Float) { tell("glow", "$glow") }
+
+    /// 1.0 is solid, and less lets you look through.
+    function setAlpha(alpha: Float) { tell("alpha", "$alpha") }
+
+    function hide() { tell("show", "0") }
+    function show() { tell("show", "1") }
+
+    /// From now on it moves and turns with another shape, and its place counts from there.
+    function attachTo(other: Shape) { tell("in", "${other.id}") }
+
+    /// Take it out of the world.
+    function remove() { $uiDrop(world, id) }
+
+    /// How far it is to another shape, from middle to middle.
+    function distance(other: Shape): Float {
+        val a = x() - other.x()
+        val b = y() - other.y()
+        val c = z() - other.z()
+        return (a * a + b * b + c * c).sqrt()
+    }
+
+    /// Do the boxes around the two shapes touch? It does not look at how they are turned.
+    function touches(other: Shape): Bool {
+        for (i in 0..2) {
+            val far = ($uiGet(world, id, 0, i) - $uiGet(world, other.id, 0, i)).abs()
+            if (far > $uiGet(world, id, 3, i) * $uiGet(world, id, 2, i) + $uiGet(world, other.id, 3, i) * $uiGet(world, other.id, 2, i)) return false
+        }
+        return true
+    }
+
+    /// Is it the same shape?
+    function isSame(other: Shape): Bool = id == other.id
+}
+
+/// A 3D world with shapes, light and shadows. The drawing functions, like `drawText`, draw on the glass in front of it.
+class World(title: String, val width: Int = 960, val height: Int = 640) : Screen($uiOpen(2, title, width, height), true) {
+    private function add(kind: String, half: List<Float>, color: String): Shape {
+        val n = $uiShape(id, half)
+        $uiSend(id, "+$n\t$kind", true)
+        val s = Shape(id, n)
+        s.setColor(color)
+        return s
+    }
+    private function set(what: String) { $uiSend(id, "!" + what, true) }
+
+    /// A box, standing with its middle at 0, 0, 0 until it is moved.
+    function box(width: Float, height: Float, depth: Float, color: String = "white"): Shape = add("box\t$width\t$height\t$depth", [width / 2.0, height / 2.0, depth / 2.0], color)
+
+    /// A ball.
+    function sphere(radius: Float, color: String = "white"): Shape = add("sphere\t$radius", [radius, radius, radius], color)
+
+    /// A can.
+    function cylinder(radius: Float, height: Float, color: String = "white"): Shape = add("tube\t$radius\t$radius\t$height", [radius, height / 2.0, radius], color)
+
+    /// A pointed hat.
+    function cone(radius: Float, height: Float, color: String = "white"): Shape = add("tube\t0\t$radius\t$height", [radius, height / 2.0, radius], color)
+
+    /// A ring that lies flat.
+    function ring(radius: Float, thick: Float, color: String = "white"): Shape = add("ring\t$radius\t$thick", [radius + thick, thick, radius + thick], color)
+
+    /// A flat ground.
+    function ground(width: Float, depth: Float, color: String = "white"): Shape = add("plane\t$width\t$depth", [width / 2.0, 0.0, depth / 2.0], color)
+
+    /// Your own form: `points` are x, y, z, x, y, z..., and every three numbers of `corners` are one triangle.
+    function mesh(points: List<Float>, corners: List<Int>, color: String = "white"): Shape =
+        add("mesh\t" + points.map { it.toString() }.joinToString(" ") + "\t" + corners.map { it.toString() }.joinToString(" "), sizeOf(points), color)
+
+    /// A model from an `.obj` file, as Blender and others write it.
+    function model(path: String, color: String = "white"): Shape throws String {
+        var points: List<Float> = []
+        for (line in try readFile(path).lines()) {
+            if (line.startsWith("v ")) for (n in line.words().drop(1).take(3)) points.add(n.toFloat() ?: 0.0)
+        }
+        return add("model\t" + $uiFile(id, path), sizeOf(points), color)
+    }
+
+    /// Nothing to see, but other shapes can be attached to it.
+    function group(): Shape = add("group", [0.0, 0.0, 0.0], "white")
+
+    /// A light that shines to all sides. At most 8 at a time.
+    function lamp(color: String = "white", bright: Float = 1.0): Shape {
+        val s = add("lamp", [0.0, 0.0, 0.0], color)
+        s.setGlow(bright)
+        return s
+    }
+
+    private function sizeOf(points: List<Float>): List<Float> {
+        var most = [0.0, 0.0, 0.0]
+        for ((i, n) in points.withIndex()) most[i % 3] = max(most[i % 3], n.abs())
+        return most
+    }
+
+    /// The color of the sky, and of everything far away in the fog.
+    function sky(color: String) { set("sky\t" + flat(color)) }
+
+    /// Where the sun stands, and how bright it is. It makes the shadows.
+    function sun(x: Float, y: Float, z: Float, bright: Float = 1.0) { set("sun\t$x $y $z $bright") }
+
+    /// Light that comes from everywhere, from 0.0 to 1.0.
+    function daylight(bright: Float) { set("amb\t$bright") }
+
+    /// How far you can see. 0.0 is no fog.
+    function fog(far: Float) { set("fog\t$far") }
+
+    /// Where you stand, and the point that you look at.
+    function camera(x: Float, y: Float, z: Float, atX: Float = 0.0, atY: Float = 0.0, atZ: Float = 0.0) { set("cam\t$x $y $z $atX $atY $atZ") }
+
+    /// How wide you can see, in degrees. 50 is usual, and less brings it nearer.
+    function lens(degrees: Float) { set("lens\t$degrees") }
+
+    /// Let the mouse turn the world, and the wheel come nearer.
+    function orbit(on: Bool = true) { set("orbit\t${on ? 1 : 0}") }
+
+    /// Is the mouse on this shape? Only right after a click: `if (w.clicked() && w.hit(ball)) { ... }`
+    function hit(shape: Shape): Bool = shape.isSame(Shape(id, $uiMouse(id, 7).toInt()))
+}

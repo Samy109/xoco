@@ -19,6 +19,7 @@ pub mod mend;
 pub mod natives;
 pub mod own;
 pub mod parser;
+pub mod statics;
 pub mod patterns;
 pub mod shop;
 

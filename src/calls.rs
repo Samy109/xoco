@@ -93,7 +93,13 @@ impl Cx {
                 }
             }
         }
+        if let EK::Field { obj, name, safe: false } = &callee.kind {
+            if let Some(h) = self.java_inside(obj, name, args, exp, span) {
+                return h;
+            }
+        }
         match &callee.kind {
+            EK::Name(_) if self.writes_lambda(callee) => self.call_lambda(callee, args, span),
             // Inside `constructor(...) : this(...)`
             EK::Name(n) if n == "$new" => {
                 let Owner::Adt(a) = self.fc.owner else { unreachable!() };
@@ -105,8 +111,22 @@ impl Cx {
                 self.construct(a, 0, targs, args, exp, span, true)
             }
             // The one that comes with Xoco, whatever the program calls its own functions
+            EK::Name(n) if n == "$std_printf" => {
+                let text = self.java_format(args, span);
+                self.call_print(text, callee.span, exp, span)
+            }
             EK::Name(n) if n.starts_with("$std_") => {
+                if n == "$std_println" && args.is_empty() {
+                    let nothing = ast::Expr { kind: EK::Str(String::new()), span };
+                    return self.call(callee, &[], &[crate::java::arg(nothing, Mode::Read)], exp, span);
+                }
+                if n.starts_with("$std_print") && args.len() > 1 {
+                    let plain = ast::Expr { kind: EK::Name(n[5..].into()), span: callee.span };
+                    return self.call(&plain, targs, args, exp, span);
+                }
+                self.name_at = Some(callee.span);
                 let Some(Decl::Fn(f)) = self.decls.get(&(0, n[5..].to_string())).copied() else { unreachable!("{n}") };
+                let args = &self.same_numbers(&n[5..], args);
                 self.call_fn(f, None, targs, args, span)
             }
             EK::Name(n) => {
@@ -121,6 +141,11 @@ impl Cx {
                 self.name_at = Some(callee.span);
                 if let Some(f) = self.inner_fn(n) {
                     return self.call_fn(f, None, targs, args, span);
+                }
+                if n == "getClass" && args.is_empty() && self.fc.this.is_some() && self.decl(n, span).is_none() {
+                    let this = ast::Expr { kind: EK::This, span: callee.span };
+                    let f = EK::Field { obj: Box::new(this), name: ast::Name { s: n.clone(), span: callee.span }, safe: false };
+                    return self.call(&ast::Expr { kind: f, span: callee.span }, targs, args, exp, span);
                 }
                 if let Some(this) = self.fc.this {
                     let ms = match self.fc.owner {
@@ -141,6 +166,14 @@ impl Cx {
                 if let Owner::Adt(a) = self.fc.owner {
                     if let Some(m) = self.static_fn(a, n) {
                         return self.call_fn(m, None, targs, args, span);
+                    }
+                }
+                // What an interface does for its classes
+                if let (Some(this), Owner::Adt(a)) = (self.fc.this, self.fc.owner) {
+                    let all: Vec<IfaceId> = self.p.adts[a].ifaces.iter().map(|x| x.0).collect();
+                    if all.iter().any(|i| self.p.iface_methods(*i).iter().any(|m| self.p.fns[*m].name == *n)) {
+                        let recv = self.var(this, callee.span);
+                        return self.method(recv, &ast::Name { s: n.clone(), span: callee.span }, targs, args, exp, span);
                     }
                 }
                 let has = |cx: &mut Self, t: &Ty| matches!(t, Ty::Adt(a, _) if cx.p.adts[*a].methods.iter().any(|m| base(&cx.p.fns[*m].name) == *n && !cx.p.fns[*m].getter));
@@ -167,6 +200,8 @@ impl Cx {
                 }
                 match self.decl(n, callee.span) {
                     Some(Decl::Fn(id)) => {
+                        let same;
+                        let args = if self.p.fns[id].runtime.is_some() && matches!(n.as_str(), "min" | "max") { same = self.same_numbers(n, args); &same[..] } else { args };
                         if n == "println" && args.is_empty() {
                             let e = ast::Expr { kind: EK::Str(String::new()), span };
                             let a = ast::Arg { name: None, mode: Mode::Read, expr: e, span };
@@ -206,10 +241,7 @@ impl Cx {
                     _ => {
                         if n == "printf" && !args.is_empty() {
                             let text = self.java_format(args, span);
-                            self.lowered.push(Some(text));
-                            let text = ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span };
-                            let print = ast::Expr { kind: EK::Name("print".into()), span: callee.span };
-                            return self.call(&print, &[], &[crate::java::arg(text, Mode::Read)], exp, span);
+                            return self.call_print(text, callee.span, exp, span);
                         }
                         // `new ArrayList<>()`
                         // `Queue<Integer> line = new LinkedList<>()`
@@ -287,18 +319,8 @@ impl Cx {
                 self.method(recv, name, targs, args, exp, span)
             }
             // The arguments say what a lambda gets.
-            EK::Lambda(_) => {
-                let mut args = args.to_vec();
-                let mut tys = vec![];
-                for a in &mut args {
-                    let h = self.expr(&a.expr, &Exp::Any);
-                    tys.push(h.ty.clone());
-                    self.lowered.push(Some(h));
-                    a.expr.kind = EK::Lowered(self.lowered.len() - 1);
-                }
-                let want = Ty::Fn(tys, Box::new(self.fresh()));
-                let f = self.expr(callee, &Exp::Is(want));
-                self.call_value(f, &args, span)
+            _ if self.writes_lambda(callee) => {
+                self.call_lambda(callee, args, span)
             }
             _ => {
                 let f = self.expr(callee, &Exp::Any);
@@ -314,6 +336,15 @@ impl Cx {
             _ => None,
         };
         let Some((p, this)) = parent else {
+            // What an interface does by itself
+            let own = format!("$up${}", name.s);
+            if let (Owner::Adt(a), Some(this)) = (self.fc.owner, self.fc.this) {
+                if let Some(m) = self.p.adts[a].methods.iter().copied().find(|m| self.p.fns[*m].name == own) {
+                    let this = self.var(this, span);
+                    self.name_at = Some(name.span);
+                    return self.call_fn(m, Some(this), targs, args, span);
+                }
+            }
             let d = Diag::error("super", span, "`super` only works inside a class that has a parent class").help("write `class Dog : Animal()` to give it one");
             return self.unknown_error(span, d);
         };
@@ -866,6 +897,30 @@ impl Cx {
     /// `up` when a child class makes its parent part.
     #[allow(clippy::too_many_arguments)]
     pub fn construct(&mut self, a: AdtId, v: usize, targs: &[ast::Type], args: &[ast::Arg], exp: &Exp, span: Span, up: bool) -> HExpr {
+        // `new ArrayDeque<>(List.of(1, 2))` starts with these, and `new PriorityQueue<>(50)` with room for 50.
+        if let ([one], true) = (args, !up && self.p.adts[a].params.is_empty() && self.from_collections(a)) {
+            if !matches!(one.expr.kind, EK::Lambda(_)) && one.name.is_none() {
+                let h = self.expr(&one.expr, &Exp::Any);
+                let t = self.shallow(&h.ty);
+                if t == Ty::Int {
+                    return self.construct(a, v, targs, &[], exp, span, up);
+                }
+                let (put, map) = (if self.p.adts[a].name == "Stack" { "push" } else { "add" }, self.p.adts[a].name == "SortedMap");
+                if matches!(t, Ty::Map(..)) && map || matches!(t, Ty::List(_) | Ty::Set(_)) && !map {
+                    let made = self.construct(a, v, targs, &[], exp, span, up);
+                    self.lowered.push(Some(h));
+                    let from = crate::java::arg(ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span: one.expr.span }, Mode::Read);
+                    let src = if map { "{ var $mq = $recv; for (($mk, $mv) in $a) $mq.set($mk.clone(), $mv.clone()); $mq }".to_string() } else { format!("{{ var $mq = $recv; for ($mi in $a) $mq.{put}($mi.clone()); $mq }}") };
+                    return self.spell(&src, Some(made), &[from], exp, span);
+                }
+                self.lowered.push(Some(h));
+                let again = ast::Arg { expr: ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span: one.expr.span }, ..one.clone() };
+                return self.construct_plain(a, v, targs, &[again], exp, span, up);
+            }
+        }
+        self.construct_plain(a, v, targs, args, exp, span, up)
+    }
+    fn construct_plain(&mut self, a: AdtId, v: usize, targs: &[ast::Type], args: &[ast::Arg], exp: &Exp, span: Span, up: bool) -> HExpr {
         self.name_at = None;
         if self.p.adts[a].is_abstract && !up {
             let n = self.p.adts[a].name.clone();
@@ -946,7 +1001,8 @@ impl Cx {
                 }
             }
         }
-        if self.p.adts[a].private_ctor && !up && self.fc.owner != Owner::Adt(a) {
+        let near = matches!(self.fc.owner, Owner::Adt(me) if self.p.adts[me].family == self.p.adts[a].family && self.p.adts[me].span.file == self.p.adts[a].span.file);
+        if self.p.adts[a].private_ctor && !up && !near {
             let adt = &self.p.adts[a];
             let makers: Vec<String> = adt.methods.iter().map(|m| &self.p.fns[*m]).filter(|f| f.is_static && !f.private && matches!(f.ret, Some(Ty::Adt(b, _)) if a == b)).map(|f| format!("`{}.{}(...)`", adt.name, base(&f.name))).collect();
             let mut d = Diag::error("private", span, format!("the constructor of `{}` is private", adt.name)).note(adt.span, "declared here");
@@ -1269,6 +1325,23 @@ impl Cx {
         self.err(d);
     }
 
+    /// In `max(0, x)` with a decimal `x`, the 0 is a decimal number too, as in Java.
+    fn same_numbers(&mut self, n: &str, args: &[ast::Arg]) -> Vec<ast::Arg> {
+        let ([a, b], "min" | "max") = (args, n) else { return args.to_vec() };
+        if a.name.is_some() || b.name.is_some() {
+            return args.to_vec();
+        }
+        let mut all: Vec<HExpr> = [a, b].iter().map(|x| self.expr(&x.expr, &Exp::Any)).collect();
+        let kinds: Vec<Ty> = all.iter().map(|h| self.shallow(&h.ty)).collect();
+        if kinds.contains(&Ty::Float) && kinds.contains(&Ty::Int) {
+            all = all.into_iter().map(|h| self.coerce(h, &Ty::Float)).collect();
+        }
+        all.into_iter().zip(args).map(|(h, x)| {
+            let span = h.span;
+            self.lowered.push(Some(h));
+            ast::Arg { expr: ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span }, ..x.clone() }
+        }).collect()
+    }
     pub fn call_fn(&mut self, id: FnId, recv: Option<HExpr>, targs: &[ast::Type], args: &[ast::Arg], span: Span) -> HExpr {
         let written = self.name_at.take();
         if let Some(at) = written {
@@ -1310,7 +1383,7 @@ impl Cx {
             self.err(d);
         }
         let f = &self.p.fns[id];
-        let (mut name, tps, params, strict) = (base(&f.name).to_string(), f.tparams.clone(), f.params.clone(), f.runtime.is_none());
+        let (mut name, tps, params, strict) = (base(&f.name).to_string(), f.tparams.clone(), f.params.clone(), f.runtime.is_none() && !matches!(f.owner, Owner::Adt(a) if self.from_collections(a)));
         if let ("$new", Owner::Adt(a)) = (name.as_str(), f.owner) {
             name = self.p.adts[a].name.clone();
         }
@@ -1362,9 +1435,10 @@ impl Cx {
         let mut several = None;
         let throws = throws.and_then(|t| {
             let t = t.subst(&tps, &tys);
-            if self.fc.cover == 0 {
+            // In a function that says `throws`, an error just goes on to whoever called it, as in Java.
+            if self.fc.cover == 0 && (self.fc.throws.is_none() || self.fc.open) {
                 let d = Diag::error("unhandled-error", span, format!("`{name}` can fail with `{}`, and nothing handles that", self.show(&t)))
-                    .help(format!("write `try {name}(...)` to pass the error up, or `try {{ ... }} catch (e) {{ ... }}` to handle it"));
+                    .help(format!("handle it with `try {{ ... }} catch (e) {{ ... }}`, or add `throws {}` to this function to pass it on", self.show(&t)));
                 self.err(d);
                 return None;
             }
@@ -1664,6 +1738,10 @@ impl Cx {
                 Ok(h) | Err(h) => h,
             };
         }
+        if matches!(ty, Ty::Nullable(_)) && self.is_get(&recv) {
+            let recv = self.sure(recv);
+            return self.field(recv, name, span);
+        }
         let shown = self.show(&ty);
         let is_method = self.has_method(&ty, &name.s, span);
         let mut d = Diag::error("unknown-field", name.span, format!("`{shown}` has no field called `{}`", name.s));
@@ -1696,7 +1774,92 @@ impl Cx {
         own.iter().any(|m| self.p.fns[*m].name == name) || self.ext(name, ty, span).is_some()
     }
 
+    fn as_text(&self, a: &ast::Arg) -> ast::Arg {
+        let span = a.expr.span;
+        let one = match &a.expr.kind {
+            EK::Char(c) => return ast::Arg { expr: ast::Expr { kind: EK::Str(c.to_string()), span }, ..a.clone() },
+            EK::Name(n) => self.lookup(n).is_some_and(|l| matches!(self.p.locals[l].ty, Ty::Char)),
+            EK::Call { callee, .. } => matches!(&callee.kind, EK::Field { name, .. } if name.s == "charAt"),
+            _ => false,
+        };
+        if !one {
+            return a.clone();
+        }
+        let f = EK::Field { obj: Box::new(a.expr.clone()), name: ast::Name { s: "toString".into(), span }, safe: false };
+        let call = EK::Call { callee: Box::new(ast::Expr { kind: f, span }), targs: vec![], args: vec![] };
+        ast::Arg { expr: ast::Expr { kind: call, span }, ..a.clone() }
+    }
+
+    /// `{ x -> x + 1 }`, or a `$a` that stands for one
+    fn writes_lambda(&self, e: &ast::Expr) -> bool {
+        match &e.kind {
+            EK::Lambda(_) => true,
+            EK::Inlined(x) => self.writes_lambda(x),
+            EK::Name(n) if n.starts_with('$') => self.splices.last().is_some_and(|f| f.iter().any(|(k, x)| k == n && matches!(&x.kind, EK::Inlined(x) if matches!(x.kind, EK::Lambda(_))))),
+            _ => false,
+        }
+    }
+    /// The arguments say what the lambda gets.
+    fn call_lambda(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> HExpr {
+        let mut args = args.to_vec();
+        let mut tys = vec![];
+        for a in &mut args {
+            let h = self.expr(&a.expr, &Exp::Any);
+            tys.push(h.ty.clone());
+            self.lowered.push(Some(h));
+            a.expr.kind = EK::Lowered(self.lowered.len() - 1);
+        }
+        let want = Ty::Fn(tys, Box::new(self.fresh()));
+        let f = self.expr(callee, &Exp::Is(want));
+        self.call_value(f, &args, span)
+    }
+
+    fn call_print(&mut self, text: HExpr, at: Span, exp: &Exp, span: Span) -> HExpr {
+        self.lowered.push(Some(text));
+        let text = ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span };
+        let print = ast::Expr { kind: EK::Name("$std_print".into()), span: at };
+        self.call(&print, &[], &[crate::java::arg(text, Mode::Read)], exp, span)
+    }
+
+    /// Does this function end with `return this`, or is it one of `StringBuilder`?
+    fn fluent(&mut self, recv: &HExpr, n: &str, args: usize) -> bool {
+        match self.shallow(&recv.ty) {
+            Ty::Adt(a, _) => self.p.adts[a].methods.iter().any(|m| self.p.fns[*m].ast.as_ref().is_some_and(|a| a.fluent) && self.p.fns[*m].name == n),
+            Ty::Str => crate::java::builds(n, args),
+            _ => false,
+        }
+    }
+
     pub fn method(&mut self, mut recv: HExpr, name: &ast::Name, targs: &[ast::Type], args: &[ast::Arg], exp: &Exp, span: Span) -> HExpr {
+        // `house.add(door).add(roof)`: all of them work on the same house.
+        if matches!(&recv.kind, HK::Block(_, Some(at)) if self.again.is_some_and(|s| s == recv.span) && at.is_place()) {
+            let HK::Block(mut stmts, Some(at)) = recv.kind else { unreachable!() };
+            let mut h = self.method(*at, name, targs, args, exp, span);
+            if self.again == Some(span) && matches!(&h.kind, HK::Block(_, Some(at)) if at.is_place()) {
+                let HK::Block(more, Some(at)) = h.kind else { unreachable!() };
+                stmts.extend(more);
+                let ty = h.ty;
+                h = *at;
+                return hx(HK::Block(stmts, Some(bx(h))), ty, span);
+            }
+            self.again = matches!(&h.kind, HK::Block(_, Some(at)) if at.is_place() && self.again == Some(span)).then_some(span);
+            let ty = h.ty.clone();
+            return hx(HK::Block(stmts, Some(bx(h))), ty, span);
+        }
+        if self.fluent(&recv, &name.s, args.len()) && (!recv.is_place() || !matches!(exp, Exp::Discard)) {
+            let (mut stmts, ty) = (vec![], recv.ty.clone());
+            let place = if recv.is_place() {
+                recv
+            } else {
+                let id = self.scoped(|cx| cx.local("$same", ty.clone(), span, LocalKind::Let, Mode::Own, true));
+                stmts.push(HStmt::Let(id, recv));
+                self.var(id, span)
+            };
+            let call = self.method(place.clone(), name, targs, args, &Exp::Discard, span);
+            stmts.push(HStmt::Expr(call));
+            self.again = Some(span);
+            return hx(HK::Block(stmts, Some(bx(place))), ty, span);
+        }
         if self.hole(&name.s) {
             let t = recv.ty.clone();
             self.offer_members(&t, false, None);
@@ -1704,6 +1867,16 @@ impl Cx {
         }
         recv = self.as_before(recv, name);
         self.name_at = Some(name.span);
+        if let (Ty::List(_), "count", []) = (self.shallow(&recv.ty), name.s.as_str(), args) {
+            return self.runtime_call("size", vec![recv], Ty::Int, span);
+        }
+        // `text.indexOf('a')`
+        let chars;
+        let mut args = args;
+        if matches!(self.shallow(&recv.ty), Ty::Str) && matches!(name.s.as_str(), "contains" | "indexOf" | "lastIndexOf" | "split" | "replace" | "startsWith" | "endsWith") {
+            chars = args.iter().map(|a| self.as_text(a)).collect::<Vec<_>>();
+            args = &chars;
+        }
         // `x.take()` moves the value out of a nullable place and leaves `null`.
         if name.s == "take" && args.is_empty() {
             if let HK::Var { id, narrowed: true } = recv.kind {
@@ -1838,6 +2011,10 @@ impl Cx {
             Ok(h) => return h,
             Err(r) => r,
         };
+        if matches!(ty, Ty::Nullable(_)) && self.is_get(&recv) {
+            let recv = self.sure(recv);
+            return self.method(recv, name, targs, args, exp, span);
+        }
         let shown = self.show(&ty);
         let d = if let Ty::Nullable(_) = &ty {
             Diag::error("maybe-null", span, format!("this might be null, so `.{n}()` could fail"))
