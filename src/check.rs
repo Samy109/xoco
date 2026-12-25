@@ -99,6 +99,8 @@ pub struct Marks {
     pub same: std::collections::HashMap<LocalId, LocalId>,
     /// What fits where the cursor is.
     pub offers: Option<crate::ide::Offers>,
+    /// `super(...)` and `this(...)` in constructors, and the class that they make.
+    pub ups: Vec<(Span, AdtId)>,
 }
 
 /// Stands for what is still to be typed at the cursor.
@@ -198,6 +200,10 @@ pub struct Cx {
     pub in_prelude: bool,
     /// Read nullable variables at their full type (for assignment and `mutate`).
     pub no_narrow: bool,
+    /// Keep `'a'..'z'` as two ends, for `in` and loops.
+    pub ends: bool,
+    /// What has to happen before the call that is being read.
+    pub pre: Vec<HStmt>,
     /// Stand-ins for fields in `narrowed`: `this.left` has a number like a variable has.
     spots: HashMap<(LocalId, Vec<(AdtId, usize)>), LocalId>,
     /// Do not see a child class as its parent right now.
@@ -245,6 +251,8 @@ impl Cx {
             also: HashMap::new(),
             in_prelude: false,
             no_narrow: false,
+            ends: false,
+            pre: vec![],
             spots: HashMap::new(),
             exact: false,
         }
@@ -397,15 +405,21 @@ impl Cx {
                         Some(Decl::Iface(id)) => (self.p.ifaces[id].tparams.len(), Ty::Iface(id, a.clone())),
                         Some(Decl::Alias(i)) => (0, self.alias(i)),
                         _ => {
+                            if let Some(own) = crate::java::type_name(n) {
+                                return self.ty(&ast::Type { kind: TypeKind::Named(own.into(), args.clone()), span: t.span });
+                            }
+                            if let Some(f) = crate::java::fn_type(n, &a) {
+                                return f;
+                            }
                             let mut d = Diag::error("unknown-type", t.span, format!("there is no type called `{n}`"));
                             let java = match n.as_str() {
-                                "Integer" | "Long" | "i32" | "i64" => Some("Int"),
-                                "Double" | "f64" => Some("Float"),
-                                "Boolean" | "bool" => Some("Bool"),
+                                "i32" | "i64" => Some("Int"),
+                                "f64" => Some("Float"),
+                                "bool" => Some("Bool"),
                                 "str" | "string" => Some("String"),
-                                "ArrayList" | "Array" | "Vec" | "list" => Some("List"),
-                                "HashMap" | "Dictionary" | "dict" => Some("Map"),
-                                "HashSet" => Some("Set"),
+                                "Array" | "Vec" | "list" | "Collection" | "Iterable" => Some("List"),
+                                "TreeMap" | "Dictionary" | "dict" => Some("Map"),
+                                "TreeSet" => Some("Set"),
                                 _ => None,
                             };
                             let known = ["Int", "Float", "Bool", "Char", "String", "Unit", "List", "Map", "Set"];
@@ -414,6 +428,9 @@ impl Cx {
                             });
                             if let Some(s) = near {
                                 d = d.help(format!("did you mean `{s}`?"));
+                            }
+                            if n == "Object" {
+                                d.help = Some("say which type it is; for several kinds of things write an `interface`, or `<T>` for any type".into());
                             }
                             self.err(d);
                             return Ty::Error;
@@ -800,6 +817,10 @@ impl Cx {
                             self.duplicate(&f.name, span);
                         }
                         self.p.adts[id].params.push(ParamDef { name: f.name.s.clone(), span: f.name.span, ty, mode: Mode::Own, default: f.init.clone(), many: f.many });
+                        // Only needed to make the object
+                        if f.name.s.starts_with(crate::parser::GIVEN) {
+                            continue;
+                        }
                         // `class Dog(name: String) : Animal(name)` has one `name`, the inherited one.
                         if fs.iter().any(|o| o.name == f.name.s && o.from != id) {
                             continue;
@@ -841,6 +862,10 @@ impl Cx {
             for t in ifaces {
                 if matches!(&t.kind, TypeKind::Named(n, _) if n == "Comparable") {
                     ordered = Some(t.span);
+                    continue;
+                }
+                // Every class with a `close` can be used in `try (...)`.
+                if matches!(&t.kind, TypeKind::Named(n, _) if matches!(n.as_str(), "Closeable" | "AutoCloseable") && self.decl(n, t.span).is_none()) {
                     continue;
                 }
                 match self.ty(&t) {
@@ -1068,7 +1093,7 @@ impl Cx {
             let above = |a: AdtId| self.p.adts[a].methods.iter().copied().find(|x| self.p.fns[*x].name == name && !self.p.fns[*x].private);
             let Some(old) = self.p.adts[id].parent.and_then(above) else {
                 // What every class can say about itself.
-                if matches!(name.as_str(), "toString" | "equals" | "hashCode" | "compareTo") {
+                if matches!(name.as_str(), "toString" | "equals" | "hashCode" | "compareTo" | "close") {
                     continue;
                 }
                 let known = self.p.adts[id].ifaces.iter().any(|(i, _)| self.p.ifaces[*i].methods.iter().any(|x| self.p.fns[*x].name == name));
@@ -2208,8 +2233,8 @@ impl Cx {
                 out.push(HStmt::While { id: ctx.id, cond: c, body: b });
                 forever
             }
-            SK::For { label, mode, pat, iter, body } => {
-                self.for_loop(*mode, pat, iter, s.span, out, |cx| {
+            SK::For { label, mode, pat, ty, iter, body } => {
+                self.for_loop(*mode, pat, ty.as_ref(), iter, s.span, out, |cx| {
                     cx.forget_assigned(&[body]);
                     cx.enter_loop(label, None);
                     let b = cx.discard(body);
@@ -2456,7 +2481,7 @@ impl Cx {
         })
     }
 
-    fn for_loop(&mut self, mode: Mode, pat: &Pat, iter: &ast::Expr, span: Span, out: &mut Vec<HStmt>, body: impl FnOnce(&mut Self) -> (usize, HExpr)) {
+    fn for_loop(&mut self, mode: Mode, pat: &Pat, said: Option<&ast::Type>, iter: &ast::Expr, span: Span, out: &mut Vec<HStmt>, body: impl FnOnce(&mut Self) -> (usize, HExpr)) {
         let mut kind = ForKind::Plain;
         let mut it = None;
         if let (EK::Call { callee, args, .. }, Pat::Tuple(ns)) = (&iter.kind, pat) {
@@ -2470,6 +2495,7 @@ impl Cx {
                 }
             }
         }
+        self.ends = it.is_none() && matches!(iter.kind, EK::Binary(..));
         let mut h = it.unwrap_or_else(|| self.expr(iter, &Exp::Any));
         // A class says itself what a loop over it gives.
         let named = |s: &str| ast::Name { s: s.into(), span: iter.span };
@@ -2515,6 +2541,20 @@ impl Cx {
                 Ty::Error
             }
         };
+        if let Some(t) = said {
+            // `for (String name : names)`
+            let want = self.ty(t);
+            let up = match (self.shallow(&elem), self.shallow(&want)) {
+                (Ty::Adt(a, _), Ty::Adt(b, _)) => a != b && self.p.descends(a, b),
+                (e @ (Ty::Adt(..) | Ty::Iface(..)), Ty::Iface(i, _)) => self.implements(&e, i).is_some(),
+                (Ty::Error, _) | (_, Ty::Error) => true,
+                _ => false,
+            };
+            if !up && !self.try_unify(&elem, &want) {
+                let (a, b) = (self.show(&elem), self.show(&want));
+                self.err(Diag::error("type-mismatch", t.span, format!("the loop gives {}, not {}", an(&a), an(&b))).help(format!("write `{a}`, or leave the type out: `for (x in ...)`")));
+            }
+        }
         self.scoped(|cx| {
             let mut taken = None;
             let ids = match pat {
@@ -2575,6 +2615,34 @@ impl Cx {
     fn assign_to(&mut self, target: &ast::Expr, op: Option<BinOp>, value: &ast::Expr, span: Span, out: &mut Vec<HStmt>) {
         // `(a, b) = (b, a)`
         if let (EK::Tuple(ts), None) = (&target.kind, op) {
+            // `(a, b) = (b, a)` moves nothing out of its place.
+            if let (EK::Tuple(vs), [a, b]) = (&value.kind, &ts[..]) {
+                if let [x, y] = &vs[..] {
+                    if crate::java::same_place(a, y) && crate::java::same_place(b, x) {
+                        let before = self.diags.len();
+                        let h = self.expr(a, &Exp::Any);
+                        let ty = self.shallow(&h.ty);
+                        if self.diags.len() > before {
+                            return;
+                        }
+                        if !self.p.copyable(&ty) {
+                            let ex = |kind| ast::Expr { kind, span };
+                            let nm = |s: &str| ast::Name { s: s.into(), span };
+                            let arg = crate::java::arg;
+                            let call = match (&a.kind, &b.kind) {
+                                (EK::Index(l, i), EK::Index(m, j)) if crate::java::same_place(l, m) => {
+                                    let f = ex(EK::Field { obj: l.clone(), name: nm("swap"), safe: false });
+                                    EK::Call { callee: Box::new(f), targs: vec![], args: vec![arg((**i).clone(), Mode::Read), arg((**j).clone(), Mode::Read)] }
+                                }
+                                _ => EK::Call { callee: Box::new(ex(EK::Name("$swap".into()))), targs: vec![], args: vec![arg(a.clone(), Mode::Mut), arg(b.clone(), Mode::Mut)] },
+                            };
+                            let h = self.expr(&ex(call), &Exp::Discard);
+                            out.push(HStmt::Expr(h));
+                            return;
+                        }
+                    }
+                }
+            }
             let h = self.expr(value, &Exp::Any);
             let tys = self.parts(&h.ty, ts.len(), span);
             let ids: Vec<LocalId> = tys.into_iter().map(|t| self.local("$new", t, span, LocalKind::Let, Mode::Own, false)).collect();
@@ -2602,22 +2670,26 @@ impl Cx {
             if matches!(ty, Ty::Adt(..) | Ty::Iface(..) | Ty::Param(_)) && self.has_method(&ty, "set", span) {
                 let name = |s: &str| ast::Name { s: s.into(), span };
                 let arg = |e: ast::Expr| ast::Arg { name: None, mode: Mode::Read, span: e.span, expr: e };
-                let (mut at, mut value) = ((**i).clone(), value.clone());
+                let (mut at, mut value) = (crate::java::spread(i), value.clone());
                 if let Some(op) = op {
                     // The index is worked out once.
-                    let h = self.expr(i, &Exp::Any);
-                    let id = self.local("$at", h.ty.clone(), i.span, LocalKind::Let, Mode::Own, false);
-                    out.push(HStmt::Let(id, h));
-                    let (a, b) = (self.var(id, i.span), self.var(id, i.span));
-                    at = low(self, a);
-                    let old_at = low(self, b);
-                    let old = self.method(base.clone(), &name("get"), &[], &[arg(old_at)], &Exp::Any, target.span);
+                    let mut old_at = vec![];
+                    for x in &mut at {
+                        let h = self.expr(&x.expr, &Exp::Any);
+                        let id = self.local("$at", h.ty.clone(), i.span, LocalKind::Let, Mode::Own, false);
+                        out.push(HStmt::Let(id, h));
+                        let (a, b) = (self.var(id, i.span), self.var(id, i.span));
+                        x.expr = low(self, a);
+                        old_at.push(arg(low(self, b)));
+                    }
+                    let old = self.method(base.clone(), &name("get"), &[], &old_at, &Exp::Any, target.span);
                     let r = self.expr(&value, &Exp::Any);
                     let new = self.arith(op, old, r, span);
                     value = low(self, new);
                 }
                 // `set` may keep the value, which needs no `own` in this short form.
-                let mut args = [arg(at), arg(value)];
+                let mut args = at;
+                args.push(arg(value));
                 args.iter_mut().for_each(|a| a.mode = Mode::Read);
                 let mut h = self.method(base, &name("set"), &[], &args, &Exp::Discard, span);
                 if let HK::Call { args, .. } = &mut h.kind {
@@ -2806,7 +2878,7 @@ impl Cx {
     /// The nested loops of a comprehension, adding each result to `acc`.
     fn comp_loops(&mut self, loops: &[ast::CompLoop], body: &[(&ast::Expr, &Ty)], acc: LocalId, span: Span, out: &mut Vec<HStmt>) {
         let (l, rest) = loops.split_first().unwrap();
-        self.for_loop(Mode::Read, &l.pat, &l.iter, span, out, |cx| {
+        self.for_loop(Mode::Read, &l.pat, None, &l.iter, span, out, |cx| {
             let c = l.cond.as_ref().map(|c| cx.check(c, &Ty::Bool));
             if let Some(c) = &c {
                 { let f = cx.facts(c).0; cx.fc.narrowed.extend(f); }
@@ -2963,7 +3035,7 @@ impl Cx {
                     HK::Block(ss, _) => ss.iter().find_map(|s| if let HStmt::Assign { target, .. } = s { Some(target.ty.clone()) } else { None }),
                     _ => None,
                 };
-                if let Some(t) = text.map(|t| self.shallow(&t)).filter(|t| !matches!(t, Ty::Int | Ty::Float | Ty::Adt(..) | Ty::Param(_) | Ty::Error)) {
+                if let Some(t) = text.map(|t| self.shallow(&t)).filter(|t| !matches!(t, Ty::Int | Ty::Float | Ty::Char | Ty::Adt(..) | Ty::Param(_) | Ty::Error)) {
                     self.err(Diag::error("type-mismatch", span, format!("`++` and `--` count numbers, but this is {}", an(&self.show(&t)))).help("add to it with `+=`"));
                     h = self.bad(span);
                 }
@@ -3126,7 +3198,16 @@ impl Cx {
                 }
             }
             EK::Binary(op, l, r) => self.binary(*op, l, r, exp, span),
-            EK::Call { callee, targs, args } => self.call(callee, targs, args, exp, span),
+            EK::Call { callee, targs, args } => {
+                let pre = std::mem::take(&mut self.pre);
+                let h = self.call(callee, targs, args, exp, span);
+                let first = std::mem::replace(&mut self.pre, pre);
+                if first.is_empty() {
+                    return h;
+                }
+                let ty = h.ty.clone();
+                hx(HK::Block(first, Some(bx(h))), ty, span)
+            }
             EK::Field { obj, name, safe } => self.field_expr(obj, name, *safe, span),
             EK::Index(b, i) => self.index(b, i, span),
             EK::NotNull(x) => {
@@ -3194,6 +3275,20 @@ impl Cx {
                 hx(HK::If(bx(c), bx(t), f.map(bx)), ty, span)
             }
             EK::When { mode, subject, arms } => match subject {
+                // `pet?.age = 5`, also when it is known that there is a pet
+                Some(s) if matches!(arms.last(), Some(a) if matches!(&a.pats[..], [ast::Pattern { kind: ast::PK::Name(n, None), .. }] if n[0].s == "$there")) => {
+                    self.no_narrow = true;
+                    let h = self.expr(s, &Exp::Any);
+                    self.no_narrow = false;
+                    let maybe = matches!(self.shallow(&h.ty), Ty::Nullable(_) | Ty::Error);
+                    let at = s.span;
+                    self.lowered.push(Some(h));
+                    let s = ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span: at };
+                    if !maybe {
+                        self.err(Diag::warning("needless-null-check", span, "this can never be null, so `.` is enough"));
+                    }
+                    self.when(*mode, &s, if maybe { arms } else { &arms[1..] }, exp, span)
+                }
                 Some(s) => match self.narrow_arms(*mode, s, arms) {
                     Some((mode, arms)) => self.when(mode, s, &arms, exp, span),
                     None => self.when(*mode, s, arms, exp, span),
@@ -3264,7 +3359,7 @@ impl Cx {
                     self.labels += 1;
                     list.push((self.labels, err, false));
                 }
-                let kind = if catches[0].ty.is_some() { Catches::Named } else { Catches::All };
+                let kind = if catches.last().unwrap().ty.is_some() { Catches::Named } else { Catches::All };
                 let before = self.fc.narrowed.clone();
                 self.fc.handlers.push(Handlers { kind, list });
                 self.fc.cover += 1;
@@ -3303,7 +3398,7 @@ impl Cx {
             EK::Throw(x) => {
                 // The type to expect, when there is only one.
                 let target = match self.fc.handlers.iter().rfind(|h| h.kind != Catches::Passing) {
-                    Some(h) if h.kind == Catches::All || h.list.len() == 1 => Some(h.list[0].1.clone()),
+                    Some(h) if h.list.len() == 1 => Some(h.list[0].1.clone()),
                     Some(_) => None,
                     None => self.fc.throws.clone().filter(|t| self.either(t).is_none()),
                 };
@@ -3421,6 +3516,7 @@ impl Cx {
                 kind: EK::Call { callee: Box::new(ast::Expr { kind: EK::Name(n.into()), span }), targs: vec![], args },
             };
             let l = ast::Lambda {
+                open: false,
                 whole: false,
                 params: Some(names.into_iter().map(|n| ast::LambdaParam { pat: Pat::Name(n), ty: None }).collect()),
                 body: ast::Block { span, stmts: vec![ast::Stmt { span, kind: SK::Expr(call) }] },
@@ -3578,12 +3674,13 @@ impl Cx {
         let in_lambda = std::mem::replace(&mut self.fc.in_lambda, true);
         let was = (std::mem::replace(&mut self.fc.whole, l.whole), self.fc.ret.clone());
         if l.whole {
-            let ret = want_ret.clone().unwrap_or(Ty::Unit);
-            if matches!(self.shallow(&ret), Ty::Var(_)) {
+            let ret = want_ret.clone().unwrap_or_else(|| if l.open { self.fresh() } else { Ty::Unit });
+            if !l.open && matches!(self.shallow(&ret), Ty::Var(_)) {
                 self.unify(&ret, &Ty::Unit);
             }
             self.fc.ret = ret;
         }
+        let want_ret = if l.open { Some(self.fc.ret.clone()) } else { want_ret };
         let narrowed = self.fc.narrowed.clone();
         let h = self.scoped(|cx| {
             let (mut ids, mut tys) = (vec![], vec![]);
@@ -3643,7 +3740,7 @@ impl Cx {
     /// `catch (e)` takes the errors of `throws A, B` as one, and with nobody to
     /// catch them there is only one thing to say.
     pub fn goes_whole(&mut self, t: &Ty) -> bool {
-        let last = self.fc.handlers.iter().rfind(|h| h.kind != Catches::Passing).map(|h| (h.kind == Catches::All, h.list[0].1.clone()));
+        let last = self.fc.handlers.iter().rfind(|h| h.kind != Catches::Passing).map(|h| (h.kind == Catches::All && h.list.len() == 1, h.list[0].1.clone()));
         match last {
             Some((true, w)) => matches!(self.shallow(&w), Ty::Var(_)) || self.shallow(&w) == self.shallow(t),
             Some(_) => false,
@@ -3681,7 +3778,7 @@ impl Cx {
                     return Some(ThrowTo { label: Some(self.labels), upcast: None, case: None });
                 }
                 Catches::All => {
-                    let w = self.fc.handlers[g].list[0].1.clone();
+                    let w = self.fc.handlers[g].list.last().unwrap().1.clone();
                     let (a, b) = (self.show(&w), self.show(&t));
                     if matches!(t, Ty::Error) || matches!(self.shallow(&w), Ty::Error) {
                         return None;
@@ -3734,6 +3831,7 @@ impl Cx {
 
     // ---- operators ----
     fn binary(&mut self, op: BinOp, l: &ast::Expr, r: &ast::Expr, exp: &Exp, span: Span) -> HExpr {
+        let ends = std::mem::take(&mut self.ends);
         match op {
             BinOp::And | BinOp::Or => {
                 let a = self.check(l, &Ty::Bool);
@@ -3775,14 +3873,27 @@ impl Cx {
             }
             BinOp::Range | BinOp::RangeUntil | BinOp::DownTo | BinOp::Step => {
                 if op == BinOp::Step {
-                    let a = self.check(l, &Ty::Range);
+                    let a = self.expr(l, &Exp::Any);
                     let b = self.check(r, &Ty::Int);
+                    if matches!(self.shallow(&a.ty), Ty::List(_)) {
+                        let ty = a.ty.clone();
+                        return self.runtime_call("$every", vec![a, b], ty, span);
+                    }
+                    let a = self.coerce(a, &Ty::Range);
                     return self.runtime_call("$step", vec![a, b], Ty::Range, span);
                 }
                 let a = self.expr(l, &Exp::Any);
                 let t = if matches!(self.shallow(&a.ty), Ty::Char) { Ty::Char } else { Ty::Int };
                 let a = self.coerce(a, &t);
                 let b = self.check(r, &t);
+                if t == Ty::Char && (op == BinOp::DownTo || !ends) {
+                    let how = hx(HK::Int(match op {
+                        BinOp::DownTo => -1,
+                        BinOp::Range => 1,
+                        _ => 0,
+                    }), Ty::Int, span);
+                    return self.runtime_call("$chars", vec![a, b, how], Ty::List(Box::new(Ty::Char)), span);
+                }
                 if op == BinOp::DownTo {
                     return self.runtime_call("$downTo", vec![a, b], Ty::Range, span);
                 }
@@ -3790,6 +3901,7 @@ impl Cx {
             }
             BinOp::In | BinOp::NotIn => {
                 let a = self.expr(l, &Exp::Any);
+                self.ends = matches!(r.kind, EK::Binary(..));
                 let b = self.expr(r, &Exp::Any);
                 let bt = self.shallow(&b.ty);
                 let h = match bt {

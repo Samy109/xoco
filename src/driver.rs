@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 pub const PRELUDE: &str = include_str!("../runtime/prelude.xoco");
 /// Modules that come with Xoco: `import time` finds them if there is no file with that name.
-pub const MODULES: &[(&str, &str)] = &[("collections", include_str!("../runtime/collections.xoco")), ("time", include_str!("../runtime/time.xoco"))];
+pub const MODULES: &[(&str, &str)] = &[("collections", include_str!("../runtime/collections.xoco")), ("exceptions", include_str!("../runtime/exceptions.xoco")), ("time", include_str!("../runtime/time.xoco"))];
 /// Their files are only called this; they are inside the compiler.
 pub const OWN: &str = "<xoco>";
 const RUNTIME: &str = include_str!("../runtime/rt.rs");
@@ -143,6 +143,21 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         }
         texts.push((id, toks, text));
     }
+    // `throw new Exception("...")` needs no `import`.
+    const ERRORS: [&str; 5] = ["Exception", "RuntimeException", "IllegalArgumentException", "IllegalStateException", "UnsupportedOperationException"];
+    let names = |t: &lexer::Token| matches!(&t.tok, lexer::Tok::Ident(n) if ERRORS.contains(&n.as_str()));
+    let own_ones = texts.iter().any(|(_, ts, _)| ts.windows(2).any(|w| matches!(w[0].tok, lexer::Tok::Kw("class" | "enum" | "interface" | "type")) && names(&w[1])));
+    let using: Vec<u16> = texts.iter().filter(|(_, ts, _)| ts.iter().any(names)).map(|x| x.0).collect();
+    let at = Path::new(OWN).join("exceptions.xoco");
+    if !own_ones && !using.is_empty() && !paths.contains_key(&real(&at)) {
+        let id = files.len() as u16;
+        let text = own_text(&at).unwrap().to_string();
+        files.push(SourceFile { name: shown(&at), text: text.clone() });
+        texts.push((id, lexer::lex_own(&text, id), text));
+        for u in using {
+            cx.imports.entry(u).or_default().push(("exceptions".into(), id));
+        }
+    }
     let infix = Rc::new(infix);
     let mut modules = vec![];
     for (id, toks, text) in texts {
@@ -171,9 +186,13 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         return Ok(out);
     }
     let written = !out.diags.is_empty();
+    let said: Vec<_> = modules.iter_mut().flat_map(|(_, m)| std::mem::take(&mut m.said)).collect();
     // Every name must exist before any type that mentions it is resolved.
     out.cx.declare_all(modules);
     out.cx.check_all();
+    if ask.marks {
+        out.cx.said(said);
+    }
     let mut found = std::mem::take(&mut out.cx.diags);
     if ask.marks || ask.tests {
         // In an editor every file is looked at by itself, also those without a `main`.
@@ -206,6 +225,23 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         (out.mutated, out.copied) = (mutated, copied);
     }
     out.diags.sort_by_key(|d| (d.sev == Severity::Error, d.span.file, d.span.lo));
+    for d in &mut out.diags {
+        // The hidden names of constructor parameters
+        let clean = |s: &mut String| *s = s.replace(parser::GIVEN, "").replace(parser::HELD, "");
+        clean(&mut d.msg);
+        d.help.iter_mut().for_each(clean);
+        let text = &out.files[d.span.file as usize].text;
+        if d.code == "missing-case" && text[d.span.lo as usize..].starts_with("switch") {
+            d.span.hi = d.span.lo + 6;
+            d.msg = d.msg.replace("this `when`", "this `switch`");
+            if let Some(h) = &mut d.help {
+                *h = h.replace("an `else ->", "a `default ->");
+                if let Some(rest) = h.strip_prefix("add `").filter(|r| !h.starts_with("add a ") && !r.is_empty()) {
+                    *h = format!("add `case {rest}");
+                }
+            }
+        }
+    }
     // One mistake is said once, also if two rules found it.
     out.diags.dedup_by(|a, b| a.code == b.code && (a.span.file, a.span.lo) == (b.span.file, b.span.lo) && a.msg == b.msg);
     Ok(out)
@@ -218,7 +254,7 @@ fn typed_first(text: &str, name: usize) -> bool {
         // `int a = 1, b = 2`
         return !rest[start.min(rest.len())..].contains("var ");
     }
-    line.ends_with(['>', '?']) || line.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !line.ends_with("var")
+    line.ends_with(['>', '?', ']']) || line.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !line.ends_with("var")
 }
 
 /// What to make out of a program.

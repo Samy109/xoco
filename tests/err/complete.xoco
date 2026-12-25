@@ -77,7 +77,7 @@ function main() { val a: A = X()
 interface R { function run(x: Int): Int }
 function main() { val r: R = { "a" }
  println(r.run(1)) }
-//# syntax ~ when (value)
+//# syntax
 function main() { val s = switch (3) { 1 -> 2 } }
 //# not-in-loop ~ in front of the loop
 function main() { a: for (i in 1..2) { break b } }

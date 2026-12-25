@@ -11,6 +11,7 @@ pub mod format;
 pub mod header;
 pub mod hir;
 pub mod ide;
+pub mod java;
 pub mod json;
 pub mod lexer;
 pub mod library;

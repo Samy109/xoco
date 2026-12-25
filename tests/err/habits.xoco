@@ -4,11 +4,11 @@ print(x)
 //# syntax ~ start with `function`
 def add(a, b):
     return a + b
-//# syntax ~ class Dog : Animal
+//# unknown-type
 class Dog extends Animal { }
-//# syntax ~ there is no `new`
+//# fine
 class Dog(age: Int)
-function main() { val d = new Dog(1) }
+function main() { println(new Dog(1)) }
 //# syntax ~ &&
 val a = 1
 if (a > 0 and a < 3) println(a)
@@ -20,7 +20,7 @@ val a = 1
 if (a > 0) { println(a) } elif (a < 0) { println(2) }
 //# syntax ~ parentheses
 print "hello"
-//# unknown-name ~ println
+//# fine
 System.out.println("hello")
 //# unknown-name ~ println
 console.log("hello")
@@ -28,13 +28,13 @@ console.log("hello")
 println(len([1]))
 //# unknown-name ~ `true`
 println(True)
-//# unknown-type ~ Int
+//# fine
 function f(x: Integer) { println(x) }
 function main() { f(1) }
 //# unknown-name ~ total
 val total = 3
 println(totl)
-//# unknown-method ~ size
+//# fine
 println([1].length())
 //# fine
 var names = ["x"]

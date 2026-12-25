@@ -2016,7 +2016,7 @@ impl Gen<'_> {
                 }
                 self.looping(*l, cond, body)
             }
-            HStmt::For { id: l, mode, kind: ForKind::Plain, ids, iter: HExpr { kind: HK::Range(a, b, incl), .. }, body } if *mode != Mode::Mut && self.seen.is_none() => {
+            HStmt::For { id: l, mode, kind: ForKind::Plain, ids, iter: HExpr { kind: HK::Range(a, b, incl), .. }, body } if *mode != Mode::Mut && a.ty != Ty::Char && self.seen.is_none() => {
                 let (from, to) = (self.tmp(), self.tmp());
                 let start = format!("let {from}: i64 = {}; let {to}: i64 = {}; ", self.val(a), self.val(b));
                 let before = self.held.len();
@@ -2148,5 +2148,5 @@ fn shift(op: BinOp) -> &'static str {
 
 /// Fields that nobody wrote, so a printed object does not show them.
 fn hidden(name: &str) -> bool {
-    name == "$outer" || name.starts_with("$code")
+    name == "$outer" || name.starts_with("$code") || name.starts_with(crate::parser::HELD)
 }

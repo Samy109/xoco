@@ -112,8 +112,28 @@ nullable `T?`, classes, enums with data, interfaces.
 made this way can change unless it is `final`, as in Java. What stands in the parentheses of a class
 is the exception: it stays the same, as in a Java `record`, unless `var` is in front (`var int age`). `void`, `boolean`, `int`, `long`, `double`,
 `float` and `char` are other names for `Unit`, `Bool`, `Int`, `Int`, `Float`, `Float` and `Char`, so
-an `int` has 64 bits here. `public` is allowed and changes nothing. Extension functions, `for (x in xs)`
-and properties with `get()` are only written the other way.
+an `int` has 64 bits here. `public` is allowed and changes nothing. Extension functions and properties
+with `get()` are only written the other way.
+
+### Written as in Java
+
+These are other spellings, so the checks are the same for both.
+
+- `new T(...)` is `T(...)`, `new T(...) { ... }` is `object : T { ... }`, and `T[]` is `List<T>`. `new int[n]` is
+  full of zeros. `new String[n]` is an error, because a `String` is never `null`; `new String?[n]` works.
+- A constructor `Dog(String name) { ... }` becomes the list after the class name. A parameter that goes
+  straight into a field is that field, and the first other fields get their values as if they were written
+  behind their names. The rest runs as an `init` block. Of several constructors the one with the most
+  parameters is the main one. The others start with `this(...)`, or only give fields their values.
+- `switch` is `when`. It has to cover every value when it gives one, and also for enums and sealed types.
+  With `case x:` a case goes on into the next one until there is a `break`. `yield` gives the value of a block.
+- `return` in `x -> { ... }` ends the lambda. In `{ x -> ... }` the last line is the result.
+- `Integer`, `ArrayList`, `HashMap`, `StringBuilder`, `Math`, `Arrays`, `Function` and so on stand for what
+  Xoco has instead. They are not reserved: a class of your own with that name is used first.
+- `Exception`, `RuntimeException`, `IllegalArgumentException`, `IllegalStateException` and
+  `UnsupportedOperationException` are ordinary classes, there for every file that names one. All of them
+  have to be caught or declared.
+- `import java.util.List;` and `package a.b;` are read and do nothing.
 
 ### Classes
 

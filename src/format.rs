@@ -107,7 +107,7 @@ fn bits(s: &str) -> Vec<Bit<'_>> {
 }
 
 /// Words that stand in front of a function: `static <T> T first(...)`.
-const FRONT: &[&str] = &["fun", "public", "private", "protected", "static", "final", "override", "abstract", "mut", "own"];
+const FRONT: &[&str] = &["fun", "public", "private", "protected", "static", "final", "override", "abstract", "mut", "own", "val", "var"];
 
 /// Which `<` and `>` belong to types, as in `List<Int>`.
 fn angles(b: &[Bit]) -> Vec<bool> {
@@ -146,6 +146,109 @@ fn angles(b: &[Bit]) -> Vec<bool> {
     out
 }
 
+/// What the brackets and colons around each bit mean.
+#[derive(Default)]
+struct Marks {
+    /// The `:` of `for (Dog d : dogs)` and `a ? b : c`, and the `?` of that.
+    apart: Vec<bool>,
+    /// The braces of `int[] sizes = {1, 2}`.
+    array: Vec<bool>,
+    /// The `{` of a `switch` with `case 1:`.
+    old: Vec<bool>,
+    /// The `)` of `if (...)`, after which something new begins.
+    test: Vec<bool>,
+}
+
+fn marks(b: &[Bit]) -> Marks {
+    let none = || vec![false; b.len()];
+    let mut m = Marks { apart: none(), array: none(), old: none(), test: none() };
+    let is = |i: usize, s: &str| matches!(b.get(i), Some(Bit::Sym(x)) if *x == s);
+    let word = |i: usize, s: &str| matches!(b.get(i), Some(Bit::Word(x)) if *x == s);
+    // The next bit on the same level, from `i` on, for which `f` holds.
+    let find = |i: usize, f: &dyn Fn(usize) -> bool| {
+        let (mut deep, mut k) = (0, i);
+        while k < b.len() {
+            if deep == 0 && f(k) {
+                return Some(k);
+            }
+            match &b[k] {
+                Bit::Sym("(" | "[" | "{") => deep += 1,
+                Bit::Sym(")" | "]" | "}") if deep == 0 => return None,
+                Bit::Sym(")" | "]" | "}") => deep -= 1,
+                _ => {}
+            }
+            k += 1;
+        }
+        None
+    };
+    let mut around: Vec<usize> = vec![];
+    for i in 0..b.len() {
+        match &b[i] {
+            Bit::Sym("(") if i > 0 && word(i - 1, "for") => {
+                if let (Some(c), None) = (find(i + 1, &|k| is(k, ":")), find(i + 1, &|k| word(k, "in") || is(k, ";"))) {
+                    m.apart[c] = true;
+                }
+            }
+            Bit::Sym("?") => {
+                // Up to the `:`, or to something that cannot be inside of `a ? b : c`
+                let mut inner = 0;
+                let mut k = i + 1;
+                while let Some(e) = find(k, &|k| is(k, ":") || is(k, "?") || is(k, ",") || is(k, ";") || is(k, "=") || b[k] == Bit::Line) {
+                    match &b[e] {
+                        Bit::Sym(":") if inner == 0 => {
+                            (m.apart[i], m.apart[e]) = (true, true);
+                            break;
+                        }
+                        Bit::Sym(":") => inner -= 1,
+                        Bit::Sym("?") => inner += 1,
+                        Bit::Line if is(e + 1, ":") || is(e + 1, "?") => {}
+                        _ => break,
+                    }
+                    k = e + 1;
+                }
+            }
+            Bit::Word("assert") if !is(i + 1, "(") || find(i + 1, &|k| is(k, ":") || b[k] == Bit::Line || is(k, ";")).is_some_and(|k| is(k, ":")) => {
+                if let Some(c) = find(i + 1, &|k| is(k, ":") || b[k] == Bit::Line).filter(|k| is(*k, ":")) {
+                    m.apart[c] = true;
+                }
+            }
+            Bit::Sym("{") if i > 0 => {
+                let list = is(i - 1, "=") && i > 2 && (is(i - 3, "]")) || is(i - 1, "]") && i > 1 && is(i - 2, "[") || around.last().is_some_and(|a| m.array[*a]) && (is(i - 1, "{") || is(i - 1, ","));
+                m.array[i] = list;
+                if is(i - 1, ")") {
+                    // Back to the word in front of the `(`
+                    let (mut deep, mut k) = (0, i - 1);
+                    loop {
+                        match &b[k] {
+                            Bit::Sym(")") => deep += 1,
+                            Bit::Sym("(") => deep -= 1,
+                            _ => {}
+                        }
+                        if deep == 0 || k == 0 {
+                            break;
+                        }
+                        k -= 1;
+                    }
+                    let first = find(i + 1, &|k| is(k, "->") || is(k, ":"));
+                    m.old[i] = k > 0 && word(k - 1, "switch") && first.is_some_and(|k| is(k, ":"));
+                }
+            }
+            _ => {}
+        }
+        match &b[i] {
+            Bit::Sym("(" | "[" | "{") => around.push(i),
+            Bit::Sym(")" | "]" | "}") => {
+                if let Some(a) = around.pop() {
+                    m.array[i] = m.array[a];
+                    m.test[i] = b[i] == Bit::Sym(")") && a > 0 && matches!(b[a - 1], Bit::Word("if" | "for" | "while"));
+                }
+            }
+            _ => {}
+        }
+    }
+    m
+}
+
 pub fn format(src: &str) -> String {
     format_with(src, 4)
 }
@@ -155,6 +258,9 @@ pub fn format_with(src: &str, width: usize) -> String {
     let clean = src.replace("\r\n", "\n");
     let b = bits(&clean);
     let angle = angles(&b);
+    let marks = marks(&b);
+    // The braces of old switches, and whether we are below a `case`.
+    let mut cases: Vec<(usize, bool)> = vec![];
     let mut out = String::with_capacity(src.len());
     // For each open bracket: whether it added a level.
     let mut open: Vec<(bool, bool)> = vec![];
@@ -194,6 +300,16 @@ pub fn format_with(src: &str, width: usize) -> String {
         }
         let closes = matches!(x, Bit::Sym(")" | "]" | "}"));
         let mut depth_before = level;
+        let label = matches!(x, Bit::Word("case")) || matches!(x, Bit::Word("default" | "else")) && matches!(b.get(i + 1), Some(Bit::Sym(":")));
+        if let Some(c) = cases.last_mut().filter(|c| c.0 == open.len() && (*x == Bit::Sym("}") || label)) {
+            if std::mem::take(&mut c.1) {
+                level -= 1;
+                depth_before = level;
+            }
+            if closes {
+                cases.pop();
+            }
+        }
         if closes {
             if let Some((_, added)) = open.pop() {
                 if added {
@@ -216,7 +332,7 @@ pub fn format_with(src: &str, width: usize) -> String {
             hangs = false;
             in_head = matches!(x, Bit::Word("class" | "interface" | "object" | "enum" | "data" | "abstract" | "sealed" | "private" | "public" | "final" | "fun"));
             head = if let Bit::Word(w) = x { w } else { "" };
-        } else if gap(&b, &angle, i, &open, head) {
+        } else if gap(&b, &angle, &marks, i, &open, head) {
             out.push(' ');
         }
         if let (Bit::Word(w @ ("class" | "interface" | "object" | "fun" | "val" | "var")), true) = (x, in_head || fresh) {
@@ -231,8 +347,15 @@ pub fn format_with(src: &str, width: usize) -> String {
             Bit::Sym(s) | Bit::Fixed(s) | Bit::Comment(s) => out.push_str(s),
             Bit::Line => unreachable!(),
         }
+        if let Some(c) = cases.last_mut().filter(|c| c.0 == open.len() && label && !c.1) {
+            c.1 = true;
+            level += 1;
+        }
         if matches!(x, Bit::Sym("(" | "[" | "{")) {
             open.push((false, false));
+            if marks.old[i] {
+                cases.push((open.len(), false));
+            }
         }
     }
     let mut out = out.trim_end().to_string();
@@ -267,19 +390,30 @@ fn alike(a: &lexer::Token, b: &lexer::Token) -> bool {
 }
 
 /// Does a space belong before this bit?
-fn gap(b: &[Bit], angle: &[bool], i: usize, open: &[(bool, bool)], head: &str) -> bool {
+fn gap(b: &[Bit], angle: &[bool], m: &Marks, i: usize, open: &[(bool, bool)], head: &str) -> bool {
     let (p, x) = (&b[i - 1], &b[i]);
-    let value = |b: &Bit| matches!(b, Bit::Fixed(_) | Bit::Sym(")" | "]" | "}" | "!!")) || matches!(b, Bit::Word(w) if !matches!(*w, "return" | "in" | "if" | "else" | "when" | "while" | "throw" | "is" | "own" | "mut" | "try"));
+    let value = |b: &Bit| matches!(b, Bit::Fixed(_) | Bit::Sym(")" | "]" | "}" | "!!")) || matches!(b, Bit::Word(w) if !matches!(*w, "return" | "in" | "if" | "else" | "when" | "while" | "throw" | "is" | "own" | "mut" | "try" | "case" | "yield" | "assert" | "new"));
     // A `-` that belongs to the number behind it.
-    let sign = |j: usize| matches!(b[j], Bit::Sym("-" | "+" | "!" | "~")) && (matches!(b[j], Bit::Sym("!" | "~")) || j == 0 || !value(&b[j - 1]) && !matches!(b[j - 1], Bit::Sym("?" | ">")));
+    let sign = |j: usize| matches!(b[j], Bit::Sym("-" | "+" | "!" | "~")) && (matches!(b[j], Bit::Sym("!" | "~")) || j == 0 || m.test[j - 1] || !value(&b[j - 1]) && !matches!(b[j - 1], Bit::Sym("?" | ">")));
     let typed = |j: usize| angle[j];
     match (p, x) {
         (_, Bit::Comment(_)) | (Bit::Comment(_), _) => true,
+        _ if m.apart[i] || m.apart[i - 1] || m.test[i - 1] && !matches!(x, Bit::Sym(";" | ")")) => true,
+        // `object : Shape` and `constructor(...) : this(...)`
+        (Bit::Word("object"), Bit::Sym(":")) => true,
+        (Bit::Sym(")"), Bit::Sym(":")) if matches!(b.get(i + 1), Some(Bit::Word("this"))) => true,
+        // `int[] sizes = {1, 2}` and `new int[]{1, 2}`
+        (Bit::Sym("{"), _) if m.array[i - 1] => false,
+        (_, Bit::Sym("}")) if m.array[i] => false,
+        (Bit::Sym("]"), Bit::Sym("{")) if m.array[i] => false,
+        (Bit::Sym("?"), Bit::Sym("[")) => false,
+        // `(int) (a / b)`
+        (Bit::Sym(")"), Bit::Sym("(")) if i >= 3 && matches!(&b[i - 2], Bit::Word("int" | "long" | "double" | "float" | "char" | "boolean")) && b[i - 3] == Bit::Sym("(") => true,
         _ if typed(i) && *x == Bit::Sym("<") => matches!(p, Bit::Word(w) if FRONT.contains(w)),
         _ if typed(i) => false,
         _ if typed(i - 1) && *p == Bit::Sym("<") => false,
         (Bit::Sym(">"), Bit::Word(_)) if typed(i - 1) => true,
-        (Bit::Sym(">"), Bit::Sym("(" | ")" | "," | "?" | "." | ">" | "]" | "?.")) if typed(i - 1) => false,
+        (Bit::Sym(">"), Bit::Sym("(" | ")" | "," | "?" | "." | ">" | "]" | "[" | "?.")) if typed(i - 1) => false,
         (_, Bit::Sym("," | ";" | ")" | "]" | "." | "?." | "!!" | "?" | "..." | "++" | "--")) => false,
         (Bit::Sym("(" | "[" | "." | "?."), _) => false,
         (_, Bit::Sym("::")) => !value(p) && !matches!(p, Bit::Sym(">")),
@@ -294,7 +428,7 @@ fn gap(b: &[Bit], angle: &[bool], i: usize, open: &[(bool, bool)], head: &str) -
         }
         (Bit::Sym(":"), _) => !(i >= 2 && matches!(b[i - 2], Bit::Sym("["))),
         (Bit::Sym("-" | "+" | "!" | "~"), _) if sign(i - 1) => false,
-        (Bit::Word(w), Bit::Sym("(")) => matches!(*w, "if" | "for" | "while" | "when" | "return" | "in" | "catch" | "else" | "throw" | "is" | "throws" | "own" | "mut" | "fun") || (*w == "private" && head == "class") || (*w == "try"),
+        (Bit::Word(w), Bit::Sym("(")) => matches!(*w, "if" | "for" | "while" | "when" | "val" | "var" | "switch" | "case" | "synchronized" | "return" | "in" | "catch" | "else" | "throw" | "is" | "throws" | "own" | "mut" | "fun") || (*w == "private" && head == "class") || (*w == "try"),
         (Bit::Sym(")" | "]" | "}") | Bit::Fixed(_), Bit::Sym("(")) => false,
         (_, Bit::Sym("[")) => !value(p),
         (Bit::Sym("{"), Bit::Sym("}")) => false,
@@ -321,6 +455,12 @@ mod tests {
             ("class Dog(var name:String):Animal(name){\nval a :Int=1\n}", "class Dog(var name: String) : Animal(name) {\n    val a: Int = 1\n}\n"),
             ("public class Dog(String name):Animal(name){}", "public class Dog(String name) : Animal(name) {}\n"),
             ("fun <T:Comparable>top(xs:List<T>):T?=xs.max()", "function <T: Comparable> top(xs: List<T>): T? = xs.max()\n"),
+            ("switch(x){\ncase 1:\ncase 2:\nif(a){\nb()\n}\nbreak;\ndefault:\nc()\n}\nd()", "switch (x) {\n    case 1:\n    case 2:\n        if (a) {\n            b()\n        }\n        break;\n    default:\n        c()\n}\nd()\n"),
+            ("switch(x){\ncase 1->a()\ncase -2 ->{\nb()\n}\ndefault->c()\n}", "switch (x) {\n    case 1 -> a()\n    case -2 -> {\n        b()\n    }\n    default -> c()\n}\n"),
+            ("val(a,b)=if(x)-1 else(2)\nval o=object:Shape{}", "val (a, b) = if (x) -1 else (2)\nval o = object : Shape {}\n"),
+            ("for(String s:names)print(s)", "for (String s : names) print(s)\n"),
+            ("int[]a={1,2};\nint[][] b = { {1},{2} };\nval c=new int[] {1}", "int[] a = {1, 2};\nint[][] b = {{1}, {2}};\nval c = new int[]{1}\n"),
+            ("int? a=b>1?2:3\nval c=new String?[5]\nassert a>1:\"no\"\nint d=(int)(a*2)", "int? a = b > 1 ? 2 : 3\nval c = new String?[5]\nassert a > 1 : \"no\"\nint d = (int) (a * 2)\n"),
         ];
         for (a, b) in all {
             assert_eq!(format(a), b);

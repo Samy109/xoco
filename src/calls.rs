@@ -33,7 +33,7 @@ fn cast_at(obj: &ast::Expr, safe: bool) -> Option<(&ast::Expr, &ast::Type)> {
 }
 
 impl Cx {
-    fn unknown_error(&mut self, span: Span, d: Diag) -> HExpr {
+    pub fn unknown_error(&mut self, span: Span, d: Diag) -> HExpr {
         self.err(d);
         self.bad(span)
     }
@@ -191,6 +191,22 @@ impl Cx {
                         self.unknown_error(span, d)
                     }
                     _ => {
+                        if n == "printf" && !args.is_empty() {
+                            let text = self.java_format(args, span);
+                            self.lowered.push(Some(text));
+                            let text = ast::Expr { kind: EK::Lowered(self.lowered.len() - 1), span };
+                            let print = ast::Expr { kind: EK::Name("print".into()), span: callee.span };
+                            return self.call(&print, &[], &[crate::java::arg(text, Mode::Read)], exp, span);
+                        }
+                        // `new ArrayList<>()`
+                        if let Some(own) = crate::java::type_name(n).filter(|own| args.is_empty() || args.len() == 1 && ["List", "Set", "Map", "String"].contains(own)) {
+                            if own == "String" && args.is_empty() {
+                                return self.expr(&ast::Expr { kind: EK::Str(String::new()), span }, exp);
+                            }
+                            if let Some(h) = self.special(own, targs, args, exp, span) {
+                                return h;
+                            }
+                        }
                         let f = self.expr(callee, &Exp::Any);
                         self.call_value(f, args, span)
                     }
@@ -235,11 +251,35 @@ impl Cx {
                     };
                     return self.cast(x, t, *safe, obj.span, mode, |e, safe| ast::Expr { kind: EK::Call { callee: Box::new(ast::Expr { kind: EK::Field { obj: Box::new(e), name: name.clone(), safe }, span: callee.span }), targs: targs.to_vec(), args: args.to_vec() }, span });
                 }
+                if !*safe {
+                    if let Some(h) = self.java_static(obj, name, args, exp, span) {
+                        return h;
+                    }
+                    if name.s == "append" {
+                        if let Some(h) = self.java_chain(callee, args, span) {
+                            return h;
+                        }
+                    }
+                }
                 let recv = self.expr(obj, &Exp::Any);
                 if *safe {
                     return self.safe(recv, span, |cx, r| cx.method(r, name, targs, args, &Exp::Any, span));
                 }
                 self.method(recv, name, targs, args, exp, span)
+            }
+            // The arguments say what a lambda gets.
+            EK::Lambda(_) => {
+                let mut args = args.to_vec();
+                let mut tys = vec![];
+                for a in &mut args {
+                    let h = self.expr(&a.expr, &Exp::Any);
+                    tys.push(h.ty.clone());
+                    self.lowered.push(Some(h));
+                    a.expr.kind = EK::Lowered(self.lowered.len() - 1);
+                }
+                let want = Ty::Fn(tys, Box::new(self.fresh()));
+                let f = self.expr(callee, &Exp::Is(want));
+                self.call_value(f, &args, span)
             }
             _ => {
                 let f = self.expr(callee, &Exp::Any);
@@ -477,7 +517,7 @@ impl Cx {
 
     fn refer_lambda(&mut self, params: Vec<Ty>, given: Option<Vec<Ty>>, body: ast::Expr, span: Span) -> HExpr {
         let names = (0..params.len()).map(|i| ast::LambdaParam { pat: Pat::Name(ast::Name { s: format!("$r{i}"), span }), ty: None }).collect();
-        let l = ast::Lambda { whole: false, params: Some(names), body: ast::Block { span, stmts: vec![ast::Stmt { span, kind: ast::SK::Expr(body) }] } };
+        let l = ast::Lambda { whole: false, open: false, params: Some(names), body: ast::Block { span, stmts: vec![ast::Stmt { span, kind: ast::SK::Expr(body) }] } };
         // What is asked for knows more than a function with type parameters.
         let params = match given {
             Some(g) if g.len() == params.len() => g.into_iter().zip(params).map(|(g, p)| if matches!(self.shallow(&g), Ty::Var(_)) { p } else { g }).collect(),
@@ -638,6 +678,10 @@ impl Cx {
                 };
                 Some(self.runtime_call("$channel", vec![unit], Ty::Handle(Handle::Channel, Box::new(t)), span))
             }
+            ("List" | "Set" | "Map" | "String", [a]) if a.name.is_none() && targs.is_empty() && !matches!(a.expr.kind, EK::Lambda(_)) => {
+                let before = self.diags.len();
+                self.java_copy(n, a, exp, span).or_else(|| (self.diags.len() > before).then(|| self.bad(span)))
+            }
             ("List" | "repeat", [count, f]) => {
                 let c = self.check(&count.expr, &Ty::Int);
                 let plain = |e: &ast::Expr| matches!(&e.kind, EK::Lambda(l) if l.params.is_none() && matches!(&l.body.stmts[..], [ast::Stmt { kind: ast::SK::Expr(x), .. }] if matches!(x.kind, EK::Int(_) | EK::Float(_) | EK::Bool(_) | EK::Char(_))));
@@ -682,8 +726,8 @@ impl Cx {
     fn choose(&mut self, lists: &[(Vec<usize>, Vec<ParamDef>)], args: &[ast::Arg]) -> (Vec<usize>, Vec<ast::Arg>) {
         let room = |ps: &[ParamDef]| {
             let many = ps.last().is_some_and(|p| p.many);
-            let named = args.iter().filter_map(|a| a.name.as_ref()).all(|n| ps.iter().any(|p| p.name == n.s));
-            let given = |i: usize, p: &ParamDef| p.default.is_some() || i < args.len() || args.iter().any(|a| a.name.as_ref().is_some_and(|n| n.s == p.name));
+            let named = args.iter().filter_map(|a| a.name.as_ref()).all(|n| ps.iter().any(|p| parser::plain(&p.name) == n.s));
+            let given = |i: usize, p: &ParamDef| p.default.is_some() || i < args.len() || args.iter().any(|a| a.name.as_ref().is_some_and(|n| n.s == parser::plain(&p.name)));
             named && (many || args.len() <= ps.len()) && ps.iter().enumerate().all(|(i, p)| given(i, p))
         };
         let fit: Vec<usize> = (0..lists.len()).filter(|i| room(&lists[*i].1)).collect();
@@ -714,7 +758,7 @@ impl Cx {
             let mut total = 1;
             for (n, a) in args.iter().enumerate() {
                 let p = match &a.name {
-                    Some(name) => ps.iter().find(|p| p.name == name.s).unwrap(),
+                    Some(name) => ps.iter().find(|p| parser::plain(&p.name) == name.s).unwrap(),
                     None => ps.get(n).unwrap_or(ps.last().unwrap()),
                 };
                 let mut want = p.ty.subst(tps, &fresh);
@@ -981,14 +1025,14 @@ impl Cx {
                 if a.name.is_some() || p.many {
                     break;
                 }
-                m.args.push((a.expr.span, p.name.clone()));
+                m.args.push((a.expr.span, parser::plain(&p.name).to_string()));
             }
         }
         let mut slots: Vec<Option<&ast::Arg>> = vec![None; params.len()];
         let mut next = 0;
         for a in args {
             let i = match &a.name {
-                Some(n) => match params.iter().position(|p| p.name == n.s) {
+                Some(n) => match params.iter().position(|p| parser::plain(&p.name) == n.s) {
                     Some(i) => {
                         if let Some(sym) = &binding {
                             let sym = match sym {
@@ -1002,7 +1046,7 @@ impl Cx {
                     }
                     None => {
                         let mut d = Diag::error("unknown-argument", n.span, format!("`{what}` has no parameter called `{}`", n.s));
-                        if let Some(s) = suggest(&n.s, params.iter().map(|p| p.name.as_str())) {
+                        if let Some(s) = suggest(&n.s, params.iter().map(|p| parser::plain(&p.name))) {
                             d = d.help(format!("did you mean `{s}`?"));
                         }
                         self.err(d);
@@ -1041,6 +1085,14 @@ impl Cx {
             return None;
         }
         let mut out: Vec<Option<HArg>> = vec![None; params.len()];
+        // `width: Int, height: Int = width`: then `width` is worked out first.
+        let said = |i: usize| {
+            let d = params[i].default.as_ref().filter(|_| slots[i].is_none()).map(|d| format!("{d:?}")).unwrap_or_default();
+            (0..i).filter(|j| params[*j].mode != Mode::Mut && d.contains(&format!("Name({:?})", parser::plain(&params[*j].name)))).collect::<Vec<_>>()
+        };
+        let needs: Vec<Vec<usize>> = (0..params.len()).map(said).collect();
+        let shared: Vec<usize> = needs.iter().flatten().copied().collect();
+        let mut kept: Vec<Option<LocalId>> = vec![None; params.len()];
         // Lambdas last, when the other arguments have fixed the types.
         for lambdas in [false, true] {
             for (i, p) in params.iter().enumerate() {
@@ -1054,6 +1106,11 @@ impl Cx {
                     None => {
                         let old = std::mem::replace(&mut self.fc, Fc::new(what));
                         let sp = std::mem::take(&mut self.splices);
+                        for j in &needs[i] {
+                            if let Some(id) = kept[*j] {
+                                self.fc.scopes.last_mut().unwrap().push((parser::plain(&params[*j].name).to_string(), id));
+                            }
+                        }
                         let mut h = self.check(p.default.as_ref().unwrap(), &want);
                         self.fc = old;
                         self.splices = sp;
@@ -1083,7 +1140,19 @@ impl Cx {
                         }
                     }
                 };
-                let needs_own = strict && p.mode == Mode::Own && slots[i].is_some_and(|a| a.mode != Mode::Own);
+                let mut e = e;
+                if shared.contains(&i) || !needs[i].is_empty() {
+                    let (ty, at) = (self.shallow(&e.ty), e.span);
+                    if p.mode == Mode::Read && e.is_place() && !self.p.copyable(&ty) {
+                        e = self.runtime_call("clone", vec![e], ty.clone(), at);
+                    }
+                    let id = self.local("$given", ty, at, LocalKind::Let, Mode::Own, false);
+                    self.p.locals[id].used = true;
+                    self.pre.push(HStmt::Let(id, e));
+                    kept[i] = Some(id);
+                    e = self.var(id, at);
+                }
+                let needs_own = strict && p.mode == Mode::Own && slots[i].is_some_and(|a| a.mode != Mode::Own) && kept[i].is_none();
                 out[i] = Some(HArg { mode, e, needs_own });
             }
         }
@@ -1449,6 +1518,10 @@ impl Cx {
                 self.offer_limits(n);
                 return self.bad(span);
             }
+            if self.hole(&name.s) && self.lookup(n).is_none() && !crate::java::members(n).is_empty() {
+                self.offer_java(n);
+                return self.bad(span);
+            }
             let kind = match (n.as_str(), name.s.as_str()) {
                 ("Int", "MAX") => Some((HK::Int(i64::MAX), Ty::Int)),
                 ("Int", "MIN") => Some((HK::Int(i64::MIN), Ty::Int)),
@@ -1468,7 +1541,13 @@ impl Cx {
         if matches!(&obj.kind, EK::Name(n) if n == "super") && self.lookup("super").is_none() {
             return self.super_call(name, &[], &[], span);
         }
+        if let Some(h) = self.java_value(obj, name, span).filter(|_| !safe) {
+            return h;
+        }
+        // In `node.next = null`, only `next` may be null.
+        let full = std::mem::replace(&mut self.no_narrow, false);
         let recv = self.expr(obj, &Exp::Any);
+        self.no_narrow = full;
         if self.hole(&name.s) {
             // Everything this variable can do, also after an `is` made it more exact.
             let was = if let HK::Var { id, .. } = recv.kind { self.also.get(&id).copied() } else { None };
@@ -1544,6 +1623,11 @@ impl Cx {
         if let Some(id) = self.ext(&name.s, &ty, span).filter(|id| self.p.fns[*id].getter) {
             return self.call_fn(id, Some(recv), &[], &[], span);
         }
+        if name.s == "length" && matches!(ty, Ty::Str | Ty::List(_)) {
+            return match self.java_member(recv, &ty, name, &[], &Exp::Any, span) {
+                Ok(h) | Err(h) => h,
+            };
+        }
         let shown = self.show(&ty);
         let is_method = self.has_method(&ty, &name.s, span);
         let mut d = Diag::error("unknown-field", name.span, format!("`{shown}` has no field called `{}`", name.s));
@@ -1615,6 +1699,10 @@ impl Cx {
                         let h = self.field(recv, name, span);
                         if let (Ty::Fn(..), _) | (_, [_, ..]) = (self.shallow(&h.ty), args) {
                             return self.call_value(h, args, span);
+                        }
+                        // `Color.RED.name()`
+                        if self.p.adts[*a].is_enum && matches!(n, "name" | "ordinal") {
+                            return h;
                         }
                         let d = Diag::error("not-callable", span, format!("`{n}` is a value, not a function")).help(format!("leave out the parentheses: `.{n}`"));
                         return self.unknown_error(span, d);
@@ -1693,9 +1781,24 @@ impl Cx {
                 .help(if extra { "for example `numbers.fold(0) { sum, x -> sum + x }`" } else { "for example `items.map { it.name }`" });
             return self.unknown_error(span, d);
         }
+        // `names.add(0, "Ada")` and `names.remove(0)` mean something else in Java.
+        let odd = matches!((n, &ty, args.len()), ("add", Ty::List(_), 2) | ("remove" | "sort", Ty::List(_), 1));
+        if odd {
+            recv = match self.java_member(recv, &ty, name, args, exp, span) {
+                Ok(h) => return h,
+                Err(r) => r,
+            };
+        }
         if let Some(id) = self.ext(n, &ty, span) {
             return self.call_fn(id, Some(recv), targs, args, span);
         }
+        if let (Ty::Fn(..), "apply" | "accept" | "test" | "run" | "get") = (&ty, n) {
+            return self.call_value(recv, args, span);
+        }
+        let recv = match self.java_member(recv, &ty, name, args, exp, span) {
+            Ok(h) => return h,
+            Err(r) => r,
+        };
         let shown = self.show(&ty);
         let d = if let Ty::Nullable(_) = &ty {
             Diag::error("maybe-null", span, format!("this might be null, so `.{n}()` could fail"))
@@ -1826,7 +1929,7 @@ impl Cx {
         let defaults: &[&str] = if params == 1 { &["$x"] } else { &["$x", "$y"] };
         let mut names: Vec<String> = defaults.iter().map(|s| s.to_string()).collect();
         let body = match &f.expr.kind {
-            EK::Lambda(l) => {
+            EK::Lambda(l) if !l.open => {
                 let mut wrap: Option<Vec<ast::Name>> = None;
                 match (l.params.as_deref(), params) {
                     (None | Some([]), 1) => names[0] = "it".into(),
@@ -1938,8 +2041,11 @@ impl Cx {
                 self.runtime_call("$cut", vec![base, lo, hi, incl], ty.clone(), span)
             }
             Ty::Adt(..) | Ty::Iface(..) | Ty::Param(_) if self.has_method(&ty, "get", span) => {
-                let arg = ast::Arg { name: None, mode: Mode::Read, span: i.span, expr: i.clone() };
-                self.method(base, &ast::Name { s: "get".into(), span }, &[], &[arg], &Exp::Any, span)
+                self.method(base, &ast::Name { s: "get".into(), span }, &[], &crate::java::spread(i), &Exp::Any, span)
+            }
+            Ty::List(_) | Ty::Str if crate::java::spread(i).len() > 1 => {
+                let d = Diag::error("type-mismatch", span, "this takes one number at a time").help("for a list of lists write `grid[row][column]`");
+                self.unknown_error(span, d)
             }
             Ty::List(_) | Ty::Str => {
                 let i = self.expr(i, &Exp::Any);

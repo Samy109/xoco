@@ -102,7 +102,7 @@ f(1)
 final int x = 5;
 x = 6
 println(x)
-//# syntax ~ for (s in items)
+//# fine
 for (String s : ["a"]) { println(s) }
 //# static-var ~ cannot change
 class A { static int count = 0; }

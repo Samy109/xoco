@@ -148,7 +148,10 @@ impl Lexer<'_> {
             }
             let tok = if c.is_ascii_digit() {
                 let after_dot = matches!(out.last(), Some(Token { tok: Tok::Sym("." | "?."), .. }));
-                self.number(after_dot)?
+                // `-9223372036854775808` is fine, although the number alone is too big.
+                let value = |t: &Token| matches!(t.tok, Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Char(_) | Tok::Str(_) | Tok::Kw("this" | "true" | "false" | "null") | Tok::Sym(")" | "]" | "}" | "++" | "--" | "!!"));
+                let negative = matches!(out.last(), Some(Token { tok: Tok::Sym("-"), .. })) && !out.len().checked_sub(2).is_some_and(|i| value(&out[i]));
+                self.number(after_dot, negative)?
             } else if c.is_alphabetic() || c == '_' || (self.internal && c == '$') {
                 let w = self.take_while(|c| c.is_alphanumeric() || c == '_' || c == '$');
                 match KEYWORDS.iter().find(|k| **k == short(w)) {
@@ -212,7 +215,7 @@ impl Lexer<'_> {
         }
     }
 
-    fn number(&mut self, digits_only: bool) -> Res<Tok> {
+    fn number(&mut self, digits_only: bool, negative: bool) -> Res<Tok> {
         let lo = self.pos;
         if digits_only {
             let t = self.take_while(|c| c.is_ascii_digit()).to_string();
@@ -222,7 +225,8 @@ impl Lexer<'_> {
             if self.at(prefix) {
                 self.pos += 2;
                 let t = self.take_while(|c| c.is_ascii_alphanumeric() || c == '_').replace('_', "");
-                return i64::from_str_radix(&t, radix)
+                let t = t.trim_end_matches(['L', 'l']);
+                return i64::from_str_radix(t, radix)
                     .map(Tok::Int)
                     .map_err(|_| Diag::error("syntax", self.span(lo), "this is not a valid Int literal"));
             }
@@ -246,6 +250,18 @@ impl Lexer<'_> {
             }
         }
         let t = self.src[lo..self.pos].replace('_', "");
+        // `5L`, `2.5f` and `3d`, as in Java
+        let mut rest = self.src[self.pos..].chars();
+        if let (Some(c), false) = (rest.next(), rest.next().is_some_and(|c| c.is_alphanumeric() || c == '_')) {
+            let real = matches!(c, 'f' | 'F' | 'd' | 'D');
+            if real || !float && matches!(c, 'l' | 'L') {
+                self.pos += 1;
+                float |= real;
+            }
+        }
+        if negative && !float && t == "9223372036854775808" {
+            return Ok(Tok::Int(i64::MIN));
+        }
         if float {
             Ok(Tok::Float(t.parse().unwrap()))
         } else {
@@ -293,9 +309,7 @@ impl Lexer<'_> {
             let Some(n) = self.src[self.pos..].find("\"\"\"") else {
                 return Err(Diag::error("syntax", self.span(lo), "this text block is never closed"));
             };
-            let raw = self.src[self.pos..self.pos + n].replace("\r\n", "\n");
-            self.pos += n + 3;
-            return Ok(Tok::Str(vec![StrPart::Lit(trim_block(&raw))]));
+            return self.text_block(lo, self.pos + n);
         }
         self.pos += 1;
         let mut parts = vec![];
@@ -311,26 +325,7 @@ impl Lexer<'_> {
                     break;
                 }
                 Some('\\') => lit.push(self.escape()?),
-                Some('$') => {
-                    let start = self.pos;
-                    self.pos += 1;
-                    let code = if self.at("{") {
-                        self.pos += 1;
-                        self.run(true)?
-                    } else if self.peek().is_some_and(|c| c.is_alphabetic() || c == '_') {
-                        let w = self.take_while(|c| c.is_alphanumeric() || c == '_').to_string();
-                        let span = self.span(start + 1);
-                        let tok = if w == "this" { Tok::Kw("this") } else { Tok::Ident(w) };
-                        vec![Token { tok, span, nl: false }, Token { tok: Tok::Eof, span, nl: true }]
-                    } else {
-                        lit.push('$');
-                        continue;
-                    };
-                    if !lit.is_empty() {
-                        parts.push(StrPart::Lit(std::mem::take(&mut lit)));
-                    }
-                    parts.push(StrPart::Code(code));
-                }
+                Some('$') => self.value(&mut lit, &mut parts)?,
                 Some(c) => {
                     lit.push(c);
                     self.pos += c.len_utf8();
@@ -342,22 +337,70 @@ impl Lexer<'_> {
         }
         Ok(Tok::Str(parts))
     }
-}
 
-/// Java text-block rules: drop the first blank line and the common indentation.
-fn trim_block(raw: &str) -> String {
-    let Some((first, rest)) = raw.split_once('\n') else { return raw.to_string() };
-    if !first.trim().is_empty() {
-        return raw.to_string();
+    /// `$name` or `${1 + 1}` inside text; a `$` in front of anything else is just that.
+    fn value(&mut self, lit: &mut String, parts: &mut Vec<StrPart>) -> Res<()> {
+        let start = self.pos;
+        self.pos += 1;
+        let code = if self.at("{") {
+            self.pos += 1;
+            self.run(true)?
+        } else if self.peek().is_some_and(|c| c.is_alphabetic() || c == '_') {
+            let w = self.take_while(|c| c.is_alphanumeric() || c == '_').to_string();
+            let span = self.span(start + 1);
+            let tok = if w == "this" { Tok::Kw("this") } else { Tok::Ident(w) };
+            vec![Token { tok, span, nl: false }, Token { tok: Tok::Eof, span, nl: true }]
+        } else {
+            lit.push('$');
+            return Ok(());
+        };
+        if !lit.is_empty() {
+            parts.push(StrPart::Lit(std::mem::take(lit)));
+        }
+        parts.push(StrPart::Code(code));
+        Ok(())
     }
-    let lines: Vec<&str> = rest.split('\n').collect();
-    let last = lines.len() - 1;
-    let indent = lines
-        .iter()
-        .enumerate()
-        .filter(|(i, l)| !l.trim().is_empty() || *i == last)
-        .map(|(_, l)| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    lines.iter().map(|l| l.get(indent..).unwrap_or("")).collect::<Vec<_>>().join("\n")
+
+    /// The rest of a `"""` text, up to `end`. As in Java, a blank first line and the
+    /// indentation that all lines share are left out.
+    fn text_block(&mut self, lo: usize, end: usize) -> Res<Tok> {
+        let raw = &self.src[self.pos..end];
+        let mut indent = None;
+        if let Some((first, rest)) = raw.split_once('\n').filter(|x| x.0.trim().is_empty()) {
+            self.pos += first.len() + 1;
+            let last = rest.split('\n').count() - 1;
+            let shared = rest.split('\n').enumerate().filter(|(i, l)| !l.trim().is_empty() || *i == last).map(|(_, l)| l.len() - l.trim_start().len()).min();
+            indent = shared;
+        }
+        let (mut parts, mut lit, mut fresh) = (vec![], String::new(), true);
+        while self.pos < end {
+            if let (Some(n), true) = (indent, fresh) {
+                fresh = false;
+                let line = self.src[self.pos..end].split('\n').next().unwrap();
+                self.pos += line.get(..n).unwrap_or(line).len();
+                continue;
+            }
+            match self.peek().unwrap() {
+                '$' => self.value(&mut lit, &mut parts)?,
+                '\\' if self.at("\\$") => {
+                    lit.push('$');
+                    self.pos += 2;
+                }
+                '\r' if self.at("\r\n") => self.pos += 1,
+                c => {
+                    fresh = c == '\n';
+                    lit.push(c);
+                    self.pos += c.len_utf8();
+                }
+            }
+        }
+        if self.pos != end {
+            return Err(Diag::error("syntax", self.span(lo), "`${` is never closed in this text block"));
+        }
+        self.pos += 3;
+        if !lit.is_empty() || parts.is_empty() {
+            parts.push(StrPart::Lit(lit));
+        }
+        Ok(Tok::Str(parts))
+    }
 }

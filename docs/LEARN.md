@@ -242,27 +242,101 @@ write `var int age`.
 In older programs you may see `fun` for `function` and `mut` for `mutate`. These short words still work, and
 `xoco format` turns them into the long ones.
 
-Most of what you know from Java is there, sometimes under a shorter name:
+A whole class can be written the way Java does it, with a constructor, `new`, `extends`, `implements`
+and `switch`:
 
-| Java | Xoco |
+```xoco
+interface Sleeper {
+    void sleep();
+}
+
+abstract class Animal {
+    protected String name;
+
+    Animal(String name) {
+        this.name = name;
+    }
+
+    String getName() { return name; }
+
+    abstract String sound();
+}
+
+class Dog extends Animal implements Sleeper {
+    private int age;
+
+    public Dog(String name, int age) {
+        super(name);
+        this.age = age;
+    }
+    public Dog(String name) { this(name, 1); }
+
+    @Override
+    public String sound() { return "Woof"; }
+
+    public void sleep() { println("$name sleeps"); }
+
+    public String stage() {
+        return switch (age) {
+            case 0, 1 -> "puppy";
+            default -> "dog";
+        };
+    }
+}
+
+public class Main {
+    public static void main(String[] args) {
+        List<Dog> dogs = new ArrayList<>();
+        dogs.add(new Dog("Rex", 4));
+        dogs.add(new Dog("Bo"));
+        for (Dog d : dogs) {
+            System.out.println(d.getName() + " the " + d.stage() + " says " + d.sound());
+        }
+        dogs[0].sleep();
+        int[] numbers = {3, 1, 2};
+        Arrays.sort(numbers);
+        println(Arrays.toString(numbers) + " " + Math.max(2, 5));
+    }
+}
+```
+```text
+Rex the dog says Woof
+Bo the puppy says Woof
+Rex sleeps
+[1, 2, 3] 5
+```
+
+Both ways make the same program, so take the one you like. Most things also have a shorter form:
+
+| As in Java | Shorter |
 |---|---|
 | `new Dog("Rex")` | `Dog("Rex")` |
+| a constructor with `this.name = name;` | `class Dog(val name: String)` |
 | `class A extends B implements C` | `class A : B(), C` |
-| `System.out.println(x)` | `println(x)` |
-| `ArrayList`, `HashMap`, `HashSet` | `List`, `Map`, `Set`, all built in |
+| `static void main(String[] args)` in a class | `function main()`, or no `main` at all |
+| `System.out.println(x)`, `System.out.printf(...)` | `println(x)`, `println("$name is $age")` |
+| `new ArrayList<Integer>()`, `new HashMap<>()` | `[]`, `[:]`; the types are `List`, `Map`, `Set` |
+| `int[] a = {1, 2}`, `new int[5]`, `new int[2][3]` | `val a = [1, 2]`, `List(5) { 0 }`; an array is a `List` |
+| `Integer`, `Double`, `Boolean`, `Character` | `Int`, `Float`, `Bool`, `Char` |
+| `for (Dog d : dogs)` | `for (d in dogs)` |
+| `x instanceof Dog d`, `(Dog) x`, `(int) 2.5` | `x is Dog`, `x as Dog`, `2.5 as Int` |
+| `switch (x) { case 1 -> ...; default -> ... }`, also with `case 1:` and `break` | `when (x) { 1 -> ... else -> ... }` |
+| `x -> x + 1`, `(a, b) -> a + b`, `Function<Int, Int>` | `{ it + 1 }`, `{ a, b -> a + b }`, `(Int) -> Int` |
+| `record Point(int x, int y) {}`, `p.x()` | `data class Point(val x: Int, val y: Int)`, `p.x` |
+| `throw new IllegalArgumentException("...")`, `catch (Exception e)` | any class, or just text: `throw "too old"` |
+| `text.charAt(0)`, `text.substring(1, 3)`, `text.length()` | `text[0]`, `text[1..<3]`, `text.size` |
+| `map.put(k, v)`, `map.getOrDefault(k, 0)` | `map[k] = v`, `map[k] ?: 0` |
+| `Math.sqrt(x)`, `Integer.parseInt(text)` | `x.sqrt()`, `text.toInt()` |
+| `StringBuilder` | a `String` with `+=` |
+| `String.format("%.2f", x)` | `x.format(2)` |
 | `ArrayDeque`, `Stack`, `PriorityQueue`, `TreeMap`, `TreeSet` | `Queue`, `Stack`, `PriorityQueue`, `SortedMap`, `SortedSet` from `import collections` |
 | `LocalDate`, `LocalDateTime` | `Date`, `DateTime` from `import time` |
-| `x instanceof Dog`, `(Dog) x` | `x is Dog`, `x as Dog` |
-| `switch` | `when` |
-| `a ? b : c`, `i++`, `x <<= 2`, `x >>> 1`, `~x` | the same |
-| `for (int i = 0, j = 9; i < j; i++, j--)` | the same |
-| `String::toUpperCase` | `String::uppercase` |
-| `catch (A \| B e)` | `catch (e: A \| B)` |
-| `equals`, `hashCode`, `compareTo`, `toString`, `iterator` | the same |
-| `record Point(int x, int y)` | `data class Point(int x, int y)` |
 | `Optional<Dog>` | `Dog?` |
 | `synchronized`, `AtomicInteger` | `Shared` |
-| `"""` text blocks | the same, with `.trimIndent()` |
+
+Three things are stricter than in Java, and they are what keeps a program safe: a function that changes
+its object says `mutate`, a function that can fail says `throws`, also for a `RuntimeException`, and
+`Integer.parseInt` gives an `Int?`, because the text might not be a number.
 
 What is not there, on purpose: a garbage collector, changeable `static` values, and `null` where the
 type does not say `?`. There is also no `Object` or `Any`: when a list holds different things, give them
@@ -446,7 +520,7 @@ function main() {
 Rex has 7 energy
 ```
 
-- What goes in the parentheses is what you need to make one. There is no `new`.
+- What goes in the parentheses is what you need to make one. `new Dog("Rex")` works too.
 - It is a field already: write `$name` or `rex.name`, and do not declare it again inside.
 - A function that changes its object says so: `mutate function`.
 - `private` hides a field or function from the outside.

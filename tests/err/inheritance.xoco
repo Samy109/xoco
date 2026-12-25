@@ -46,7 +46,7 @@ function main() { println(1) }
 data class A(x: Int)
 class C : A(1)
 function main() { println(1) }
-//# syntax ~ write `class Dog : Animal()`
+//# fine
 class A
 class C extends A
 function main() { println(1) }

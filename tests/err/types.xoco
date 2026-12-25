@@ -8,7 +8,7 @@ println(1 + true)
 //# unknown-name
 println(nam)
 //# unknown-method
-println([1].push(2))
+println([1].pushAll(2))
 //# unknown-type
 val x: Strin = "a"
 println(x)

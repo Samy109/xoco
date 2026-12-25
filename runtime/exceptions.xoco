@@ -1,0 +1,27 @@
+/// Errors as in Java. A file that uses one of these names gets them by itself.
+
+/// Something went wrong; `message` says what.
+class Exception(val message: String = "") {
+    function getMessage(): String = message
+    override function toString(): String = if (message == "") "Exception" else "Exception: $message"
+}
+
+/// A value that makes no sense, like an age of -5.
+class IllegalArgumentException(message: String = "") : Exception(message) {
+    override function toString(): String = if (message == "") "IllegalArgumentException" else "IllegalArgumentException: $message"
+}
+
+/// Something was asked for at the wrong moment.
+class IllegalStateException(message: String = "") : Exception(message) {
+    override function toString(): String = if (message == "") "IllegalStateException" else "IllegalStateException: $message"
+}
+
+/// Something this class cannot do.
+class UnsupportedOperationException(message: String = "") : Exception(message) {
+    override function toString(): String = if (message == "") "UnsupportedOperationException" else "UnsupportedOperationException: $message"
+}
+
+/// Any other problem while the program runs.
+class RuntimeException(message: String = "") : Exception(message) {
+    override function toString(): String = if (message == "") "RuntimeException" else "RuntimeException: $message"
+}

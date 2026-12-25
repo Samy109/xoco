@@ -45,7 +45,7 @@ function main() { println(setOf(1)) }
 //# unknown-method ~ value.also
 class A(var n: Int)
 function main() { println(A(1).apply { n = 3 }) }
-//# unknown-method ~ take a slice
+//# fine
 function main() { println("hello".substring(1, 2)) }
 //# syntax ~ as in Java
 function main() { outer@ for (i in 1..3) { println(i) } }
@@ -53,13 +53,13 @@ function main() { outer@ for (i in 1..3) { println(i) } }
 function main() { println(3 instanceof Int) }
 //# syntax ~ leave out the `f`
 function main() { println(f"hi") }
-//# syntax ~ a lambda goes between
+//# fine
 function main() { println([1].map(x -> x + 1)) }
-//# syntax ~ write `for (x in items)`
+//# fine
 function main() { for (Int x : [1]) println(x) }
 //# unknown-field ~ `Int.MAX`
 function main() { println(Int.BIG) }
-//# unknown-name ~ x.sqrt()
+//# fine
 function main() { println(Math.sqrt(2.0)) }
 //# stops: does not fit
 function main() { println([1, 2][-5..]) }

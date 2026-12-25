@@ -122,6 +122,8 @@ pub struct LambdaParam {
 pub struct Lambda {
     /// Compiler-made: the body of a function, so `return` ends it.
     pub whole: bool,
+    /// `x -> { ... return x; ... }`: as above, but the result is worked out.
+    pub open: bool,
     /// `None` when written without `->`; it may then use `it`.
     pub params: Option<Vec<LambdaParam>>,
     pub body: Block,
@@ -249,7 +251,7 @@ pub enum SK {
     Expr(Expr),
     /// `step` runs after every round, as in `for (var i = 0; i < 9; i++)`.
     While { label: Option<Name>, cond: Expr, body: Expr, step: Option<Block> },
-    For { label: Option<Name>, mode: Mode, pat: Pat, iter: Expr, body: Expr },
+    For { label: Option<Name>, mode: Mode, pat: Pat, ty: Option<Type>, iter: Expr, body: Expr },
     /// A function inside a function.
     Fun(Box<Fun>),
 }
@@ -416,4 +418,25 @@ pub struct Module {
     pub enums: Vec<Enum>,
     pub interfaces: Vec<Interface>,
     pub globals: Vec<Global>,
+    pub said: Vec<Said>,
+}
+
+/// A name in a constructor as in Java, for editors: the constructor itself does not
+/// exist any more after reading it.
+#[derive(Clone, Debug)]
+pub struct Said {
+    /// Where the name of the class was declared.
+    pub class: Span,
+    pub at: Span,
+    pub what: What,
+}
+#[derive(Clone, Debug)]
+pub enum What {
+    Class,
+    Field(String),
+    /// A parameter, everywhere it is used.
+    Param(String, Vec<Span>),
+    /// The `super` or `this` of `super(...)` and `this(...)`.
+    Super,
+    This,
 }

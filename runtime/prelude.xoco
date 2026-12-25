@@ -23,6 +23,7 @@ function appendFile(path: String, text: String) throws String
 function deleteFile(path: String) throws String
 function fileExists(path: String): Bool
 function listFiles(path: String): List<String> throws String
+function <T> $swap(mutate a: T, mutate b: T)
 function <T> spawn(own work: () -> T): Task<T>
 
 function <T> T.toString(): String
@@ -84,6 +85,8 @@ function Char.code(): Int
 function Char.digit(): Int?
 private function Char.$shift(by: Int): Char
 function Char.$gap(other: Char): Int
+function Char.$chars(last: Char, how: Int): List<Char>
+private function List<Char>.$every(by: Int): List<Char>
 
 function Range.toList(): List<Int>
 function Range.size(): Int

@@ -89,7 +89,7 @@ pub fn outline(m: &ast::Module) -> Outline {
         kids.extend(c.methods.iter().filter_map(|f| fun(f, true)));
         let mut n = node(&c.name, if c.object { "object" } else { "class" }, kids);
         if !c.object {
-            n.detail = format!("({})", c.ctor.iter().map(|f| format!("{}: {}", f.name.s, f.ty.as_ref().map_or("_".into(), type_text))).collect::<Vec<_>>().join(", "));
+            n.detail = format!("({})", c.ctor.iter().map(|f| format!("{}: {}", crate::parser::plain(&f.name.s), f.ty.as_ref().map_or("_".into(), type_text))).collect::<Vec<_>>().join(", "));
         }
         all.push((c.name.s.clone(), n));
     }
@@ -319,7 +319,7 @@ impl Front {
             Some(e) => format!(" = {}", literal(e).unwrap_or_else(|| "...".into())),
             None => String::new(),
         };
-        format!("{}{}: {t}{d}", word(x.mode), x.name)
+        format!("{}{}: {t}{d}", word(x.mode), crate::parser::plain(&x.name))
     }
     /// The first line of an explanation: how the thing was declared.
     pub fn describe(&self, s: &Sym) -> String {
@@ -563,6 +563,12 @@ impl Front {
         let text = &self.file(file).text;
         let mut out = vec![];
         let after = |at: u32| text[at as usize..].trim_start_matches([' ', '\t']).chars().next().unwrap_or(' ');
+        // `List<Dog> dogs`: the type stands in front.
+        let typed = |at: u32| {
+            let front = text[..at as usize].trim_end_matches([' ', '\t']);
+            let word = front.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
+            front.ends_with(['>', ']', '?']) || !word.is_empty() && !matches!(word, "val" | "var" | "final" | "auto" | "const" | "let")
+        };
         for l in &p.locals {
             if l.span.file != file || l.name.starts_with(['$', '_']) || text.get(l.span.lo as usize..l.span.hi as usize) != Some(&l.name) {
                 // `it` is not written anywhere: say what it is behind the `{`.
@@ -575,7 +581,7 @@ impl Front {
                 continue;
             }
             let wanted = match l.kind {
-                LocalKind::Let | LocalKind::Loop => after(l.span.hi) != ':',
+                LocalKind::Let | LocalKind::Loop => after(l.span.hi) != ':' && !typed(l.span.lo),
                 LocalKind::LambdaParam => l.name != "it" && after(l.span.hi) != ':',
                 _ => false,
             };
@@ -595,7 +601,8 @@ impl Front {
             let Some(s) = text.get(at.lo as usize..at.hi as usize).filter(|_| at.file == file) else { continue };
             // Only where the value itself does not say what it is.
             let bare = s.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '"' | '\'' | '-' | '[')) || matches!(s, "true" | "false" | "null");
-            if bare && name.len() > 1 && !name.starts_with('$') && !matches!(name.as_str(), "value" | "item" | "message" | "question" | "other" | "part" | "separator" | "text") {
+            let name = crate::parser::plain(name);
+            if bare && name.len() > 1 && !name.starts_with('$') && !matches!(name, "value" | "item" | "message" | "question" | "other" | "part" | "separator" | "text") {
                 out.push(Hint { at: at.lo, text: format!("{name}:"), kind: "name" });
             }
         }
@@ -969,6 +976,51 @@ impl Cx {
             ..Offer::new(&label, "case", score)
         }
     }
+    /// The names in constructors as in Java, which are not part of the program any more.
+    pub fn said(&mut self, all: Vec<ast::Said>) {
+        for x in all {
+            let Some(a) = self.p.adts.iter().position(|d| d.span == x.class) else { continue };
+            let field = |cx: &Cx, n: &str| cx.p.adts[a].variants.first().filter(|_| !cx.p.adts[a].is_enum).and_then(|v| v.fields.iter().position(|f| f.name == n));
+            match x.what {
+                ast::What::Class => self.refer(x.at, Sym::Adt(a)),
+                ast::What::Super | ast::What::This => {
+                    let to = if matches!(x.what, ast::What::This) { Some(a) } else { self.p.adts[a].parent };
+                    if let (Some(m), Some(to)) = (&mut self.marks, to) {
+                        m.ups.push((x.at, to));
+                    }
+                }
+                ast::What::Field(n) => {
+                    if let Some(i) = field(self, &n) {
+                        self.refer(x.at, Sym::Field(a, 0, i));
+                    }
+                }
+                ast::What::Param(name, uses) => {
+                    let seen = self.marks.iter().flat_map(|m| &m.types).find(|t| uses.contains(&t.0)).map(|t| t.1.clone());
+                    let ty = seen.or_else(|| field(self, &name).map(|i| self.p.adts[a].variants[0].fields[i].ty.clone())).unwrap_or(Ty::Error);
+                    self.p.locals.push(Local { name, ty, span: x.at, kind: LocalKind::Param, mode: Mode::Read, mutable: false, used: true });
+                    let l = self.p.locals.len() - 1;
+                    [x.at].into_iter().chain(uses).for_each(|s| self.refer(s, Sym::Local(l)));
+                }
+            }
+        }
+    }
+    /// What `Math.` and the like have, if the program does not know the name itself.
+    pub fn offer_java(&mut self, n: &str) {
+        let items: Vec<Offer> = crate::java::members(n)
+            .into_iter()
+            .map(|(x, args)| {
+                let insert = match args {
+                    None => x.to_string(),
+                    Some(0) => format!("{x}()"),
+                    _ => format!("{x}($0)"),
+                };
+                Offer { insert, key: format!("{n}.{x}"), ..Offer::new(x, if args.is_some() { "function" } else { "constant" }, 80) }
+            })
+            .collect();
+        if !items.is_empty() {
+            self.offers(Offers { kind: "members", want: None, items, of: Some(n.into()) });
+        }
+    }
     pub fn offer_limits(&mut self, n: &str) {
         let all: &[&str] = if n == "Int" { &["MAX", "MIN"] } else { &["PI", "E", "INFINITY"] };
         let items = all.iter().map(|x| Offer { ty: n.into(), key: format!("{n}.{x}"), ..Offer::new(x, "constant", 90) }).collect();
@@ -1006,6 +1058,7 @@ impl Cx {
         let mut seen: HashSet<String> = HashSet::new();
         let scopes: Vec<(String, LocalId)> = self.fc.scopes.iter().rev().flat_map(|s| s.iter().rev().cloned()).collect();
         for (i, (n, l)) in scopes.into_iter().enumerate() {
+            let n = crate::parser::plain(&n).to_string();
             if n.starts_with('$') || !seen.insert(n.clone()) {
                 continue;
             }
@@ -1236,6 +1289,8 @@ pub enum Place {
     Statement,
     /// Where a case of a `when` can start.
     Case,
+    /// Where a `case` of a `switch` can start. Below a `case 1:` there can be a statement too.
+    Switch(bool),
     /// In the middle of something.
     Inside,
     /// In text or in a comment.
@@ -1261,6 +1316,8 @@ pub fn place(text: &str, at: usize) -> Place {
     let mut open: Vec<&'static str> = vec![];
     // The words since the last statement began, for each open bracket.
     let mut head: Vec<Vec<&Tok>> = vec![vec![]];
+    // Below a `case 1:`, for each open `switch`.
+    let mut below: Vec<bool> = vec![];
     for t in &toks {
         if t.nl && !matches!(open.last(), Some(&"(")) {
             let h = head.last_mut().unwrap();
@@ -1286,24 +1343,39 @@ pub fn place(text: &str, at: usize) -> Place {
                     "interface"
                 } else if word("when") && !matches!(h.last(), Some(Tok::Sym("->"))) {
                     "when"
+                } else if word("switch") && !matches!(h.last(), Some(Tok::Sym("->"))) {
+                    "switch"
                 } else {
                     "{"
                 };
                 open.push(kind);
                 head.push(vec![]);
+                if kind == "switch" {
+                    below.push(false);
+                }
             }
             Tok::Sym("(" | "[") => {
                 open.push("(");
                 head.push(vec![]);
             }
             Tok::Sym("}" | ")" | "]") => {
-                open.pop();
+                if open.pop() == Some("switch") {
+                    below.pop();
+                }
                 if head.len() > 1 {
                     head.pop();
                 }
                 head.last_mut().unwrap().push(&t.tok);
             }
             Tok::Sym(";") => head.last_mut().unwrap().clear(),
+            // `case 1:` is a head of its own
+            Tok::Sym(":") if open.last() == Some(&"switch") => {
+                let h = head.last_mut().unwrap();
+                if matches!(h.first(), Some(Tok::Ident(w)) if w == "case" || w == "default") {
+                    *below.last_mut().unwrap() = true;
+                    h.clear();
+                }
+            }
             Tok::Eof => {}
             k => head.last_mut().unwrap().push(k),
         }
@@ -1316,6 +1388,8 @@ pub fn place(text: &str, at: usize) -> Place {
         None if begins => Place::Top,
         Some(k @ ("class" | "enum" | "interface" | "object")) if begins => Place::Body(k),
         Some("when") if begins => Place::Case,
+        Some("switch") if begins => Place::Switch(below.last() == Some(&true)),
+        Some("switch") if below.last() == Some(&true) && matches!(last, Some(Tok::Sym(":"))) => Place::Statement,
         Some("{") if begins => Place::Statement,
         // `{ x -> |` and `-> |`
         Some("{") if matches!(last, Some(Tok::Sym("->"))) => Place::Statement,
@@ -1353,8 +1427,8 @@ pub fn call_around(text: &str, at: usize) -> Option<(usize, usize, usize)> {
                 }
                 j = j.checked_sub(1)?;
             }
-            if let Tok::Ident(_) = toks[j].tok {
-                if j > 0 && (toks[j - 1].tok == Tok::Kw("fun") || matches!(toks[j - 1].tok, Tok::Ident(_)) && !toks[j].nl) {
+            if matches!(toks[j].tok, Tok::Ident(_) | Tok::Kw("this")) {
+                if j > 0 && (toks[j - 1].tok == Tok::Kw("fun") || matches!(&toks[j - 1].tok, Tok::Ident(w) if !matches!(w.as_str(), "new" | "yield" | "case" | "assert")) && !toks[j].nl) {
                     return None;
                 }
                 return Some((start + toks[j].span.lo as usize, start + toks[j].span.hi as usize, n));

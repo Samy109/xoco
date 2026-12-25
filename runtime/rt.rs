@@ -382,6 +382,14 @@ pub fn char_x_shift(c: char, by: i64, loc: usize) -> char {
     let n = (c as i64).checked_add(by);
     n.and_then(|n| u32::try_from(n).ok()).and_then(char::from_u32).unwrap_or_else(|| fail("there is no such character", loc))
 }
+/// `'a'..'e'`, `'a'..<'e'` and `'e' downTo 'a'`
+pub fn char_x_chars(a: char, b: char, how: i64) -> Vec<char> {
+    match how { 1 => (a..=b).collect(), 0 => (a..b).collect(), _ => (b..=a).rev().collect() }
+}
+pub fn list_x_every(v: &Vec<char>, by: i64, loc: usize) -> Vec<char> {
+    if by <= 0 { fail("a step must be 1 or more", loc) }
+    v.iter().step_by(by as usize).copied().collect()
+}
 pub fn char_x_gap(a: char, b: char) -> i64 { a as i64 - b as i64 }
 
 /// A type parameter of a parent class that a child class filled in, as in
@@ -981,6 +989,7 @@ pub fn fn_randomFloat() -> f64 { (bits() >> 11) as f64 / (1u64 << 53) as f64 }
 pub fn fn_panic(m: &XStr, loc: usize) -> ! { fail(m.as_str(), loc) }
 pub fn fn_assert(c: bool, m: &XStr, loc: usize) { if !c { fail(&format!("an `assert` failed: {}", m.as_str()), loc) } }
 pub fn fn_exit(code: i64) -> ! { quit(code as i32) }
+pub fn fn_x_swap<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b) }
 pub fn fn_min<T: XOrd>(a: T, b: T) -> T { if b.xcmp(&a).is_lt() { b } else { a } }
 pub fn fn_max<T: XOrd>(a: T, b: T) -> T { if b.xcmp(&a).is_gt() { b } else { a } }
 pub fn fn_readFile(p: &XStr) -> Result<XStr, XStr> { std::fs::read_to_string(p.as_str()).map(owned).map_err(|e| owned(format!("cannot read {}: {e}", p.as_str()))) }
