@@ -143,19 +143,36 @@ pub fn front(entry: &Path, ask: &Ask) -> Result<Front, String> {
         }
         texts.push((id, toks, text));
     }
-    // `throw new Exception("...")` needs no `import`.
-    const ERRORS: [&str; 5] = ["Exception", "RuntimeException", "IllegalArgumentException", "IllegalStateException", "UnsupportedOperationException"];
-    let names = |t: &lexer::Token| matches!(&t.tok, lexer::Tok::Ident(n) if ERRORS.contains(&n.as_str()));
-    let own_ones = texts.iter().any(|(_, ts, _)| ts.windows(2).any(|w| matches!(w[0].tok, lexer::Tok::Kw("class" | "enum" | "interface" | "type")) && names(&w[1])));
-    let using: Vec<u16> = texts.iter().filter(|(_, ts, _)| ts.iter().any(names)).map(|x| x.0).collect();
-    let at = Path::new(OWN).join("exceptions.xoco");
-    if !own_ones && !using.is_empty() && !paths.contains_key(&real(&at)) {
-        let id = files.len() as u16;
-        let text = own_text(&at).unwrap().to_string();
-        files.push(SourceFile { name: shown(&at), text: text.clone() });
-        texts.push((id, lexer::lex_own(&text, id), text));
+    // `throw new Exception("...")` and `new TreeMap<>()` need no `import`.
+    const ERRORS: &[&str] = &[
+        "Exception", "RuntimeException", "IllegalArgumentException", "IllegalStateException", "UnsupportedOperationException", "NumberFormatException", "ArithmeticException",
+        "IndexOutOfBoundsException", "NoSuchElementException", "IOException", "FileNotFoundException",
+    ];
+    const KEPT: &[&str] = &["TreeMap", "TreeSet", "ArrayDeque", "Deque"];
+    const LINES: &[&str] = &["Queue", "Stack", "PriorityQueue"];
+    for (file, all, more) in [("exceptions", ERRORS, &[][..]), ("collections", KEPT, LINES)] {
+        let named = |t: &lexer::Token, all: &[&str]| matches!(&t.tok, lexer::Tok::Ident(n) if all.contains(&n.as_str()));
+        let made = |w: &[lexer::Token]| matches!(w[0].tok, lexer::Tok::Kw("class" | "enum" | "interface" | "type")) || matches!(&w[0].tok, lexer::Tok::Ident(n) if n == "record");
+        let at = Path::new(OWN).join(format!("{file}.xoco"));
+        let there = paths.get(&real(&at)).copied();
+        let own_ones = texts.iter().any(|(id, ts, _)| Some(*id) != there && ts.windows(2).any(|w| made(w) && (named(&w[1], all) || named(&w[1], more))));
+        let using = |ts: &[lexer::Token]| ts.iter().any(|t| named(t, all)) || parser::uses_java_util(ts) && ts.iter().any(|t| named(t, more));
+        let using: Vec<u16> = texts.iter().filter(|(id, ts, _)| Some(*id) != there && using(ts)).map(|x| x.0).collect();
+        if own_ones || using.is_empty() {
+            continue;
+        }
+        let id = there.unwrap_or_else(|| {
+            let id = files.len() as u16;
+            let text = own_text(&at).unwrap().to_string();
+            files.push(SourceFile { name: shown(&at), text: text.clone() });
+            texts.push((id, lexer::lex_own(&text, id), text));
+            id
+        });
         for u in using {
-            cx.imports.entry(u).or_default().push(("exceptions".into(), id));
+            let has = cx.imports.entry(u).or_default();
+            if has.iter().all(|x| x.1 != id) {
+                has.push((file.into(), id));
+            }
         }
     }
     let infix = Rc::new(infix);

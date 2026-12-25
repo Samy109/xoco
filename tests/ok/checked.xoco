@@ -1,0 +1,123 @@
+// A null check on a field of the class counts until the field changes.
+class Node {
+    int value;
+    Node? next;
+
+    Node(int value) {
+        this.value = value;
+    }
+}
+
+class Pile {
+    Node? head;
+    int size = 0;
+
+    mutate void push(int value) {
+        Node n = new Node(value);
+        n.next = head.take();
+        head = n;
+        size++;
+    }
+
+    mutate int? pop() {
+        if (head == null) return null;
+        int value = head.value;
+        head = head.next;
+        size--;
+        return value;
+    }
+
+    mutate int bump() {
+        if (head != null) {
+            head.value += 1;
+            head.value = head.value * 2;
+            return head.value;
+        }
+        return 0;
+    }
+
+    mutate int first() {
+        if (head == null) {
+            head = new Node(7);
+        }
+        return head.value;
+    }
+
+    mutate int empty() {
+        int total = 0;
+        while (head != null) {
+            total += head.value;
+            head = head.next;
+        }
+        return total;
+    }
+}
+
+class Tree {
+    int value;
+    Tree? left;
+    Tree? right;
+
+    Tree(int value) {
+        this.value = value;
+    }
+
+    mutate void add(int x) {
+        if (x < value) {
+            if (left == null) left = new Tree(x);
+            else left.add(x);
+        } else {
+            if (right == null) {
+                right = new Tree(x);
+            } else {
+                right.add(x);
+            }
+        }
+    }
+
+    int sum() {
+        int s = value;
+        if (left != null) s += left.sum();
+        if (right != null) s += right.sum();
+        return s;
+    }
+}
+
+function read(): String throws String {
+    throw "nothing there"
+}
+
+class Pair(var a: String?, var b: String?)
+
+function main() {
+    var pile = new Pile()
+    println(pile.first())
+    pile.push(1)
+    pile.push(2)
+    println(pile.pop())
+    println(pile.bump())
+    println(pile.empty())
+    println(pile.pop())
+
+    var tree = new Tree(5)
+    tree.add(3)
+    tree.add(8)
+    tree.add(9)
+    println(tree.sum())
+    if (tree.left != null) {
+        tree.left.add(1)
+        println(tree.left.sum())
+    }
+
+    var text: String? = null
+    try {
+        text = read()
+    } catch (e) {
+        text = e
+    }
+    println(text.size)
+
+    var pair = Pair("a", null)
+    (pair.a, pair.b) = (pair.b, pair.a)
+    println(pair.a == null)
+}

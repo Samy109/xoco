@@ -25,3 +25,33 @@ class UnsupportedOperationException(message: String = "") : Exception(message) {
 class RuntimeException(message: String = "") : Exception(message) {
     override function toString(): String = if (message == "") "RuntimeException" else "RuntimeException: $message"
 }
+
+/// A text that is no number.
+class NumberFormatException(message: String = "") : IllegalArgumentException(message) {
+    override function toString(): String = if (message == "") "NumberFormatException" else "NumberFormatException: $message"
+}
+
+/// A calculation that has no answer.
+class ArithmeticException(message: String = "") : RuntimeException(message) {
+    override function toString(): String = if (message == "") "ArithmeticException" else "ArithmeticException: $message"
+}
+
+/// A place that is not in the list or text.
+class IndexOutOfBoundsException(message: String = "") : RuntimeException(message) {
+    override function toString(): String = if (message == "") "IndexOutOfBoundsException" else "IndexOutOfBoundsException: $message"
+}
+
+/// There is nothing to give.
+class NoSuchElementException(message: String = "") : RuntimeException(message) {
+    override function toString(): String = if (message == "") "NoSuchElementException" else "NoSuchElementException: $message"
+}
+
+/// Reading or writing went wrong.
+class IOException(message: String = "") : Exception(message) {
+    override function toString(): String = if (message == "") "IOException" else "IOException: $message"
+}
+
+/// A file that is not there.
+class FileNotFoundException(message: String = "") : IOException(message) {
+    override function toString(): String = if (message == "") "FileNotFoundException" else "FileNotFoundException: $message"
+}

@@ -22,6 +22,28 @@ class Queue<T>() {
     /// Look at the item that comes next.
     function peek(): T? = front.last() ?: back.first()
 
+    /// Goes to the front of the line.
+    mutate function addFirst(own item: T) {
+        front.add(own item)
+    }
+
+    /// Take out the item that came last.
+    mutate function pollLast(): T? {
+        if (back.isEmpty()) {
+            // Half of them move over, so that taking from both ends stays fast.
+            val all = front.$takeAll()
+            val half = (all.size + 1) / 2
+            for (own item in all) {
+                if (back.size < half) back.add(own item) else front.add(own item)
+            }
+            back.reverse()
+        }
+        return back.removeLast()
+    }
+
+    /// Look at the item that came last.
+    function peekLast(): T? = back.last() ?: front.first()
+
     val size: Int get() = front.size + back.size
 
     /// Is there nothing in it?

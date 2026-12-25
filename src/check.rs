@@ -103,6 +103,11 @@ pub struct Marks {
     pub ups: Vec<(Span, AdtId)>,
 }
 
+type Spots = HashMap<(LocalId, Vec<(AdtId, usize)>), LocalId>;
+
+/// What is known not to be null at some point.
+type Known = (HashSet<LocalId>, Spots);
+
 /// Stands for what is still to be typed at the cursor.
 pub const HOLE: char = 'ǂ';
 
@@ -205,7 +210,10 @@ pub struct Cx {
     /// What has to happen before the call that is being read.
     pub pre: Vec<HStmt>,
     /// Stand-ins for fields in `narrowed`: `this.left` has a number like a variable has.
-    spots: HashMap<(LocalId, Vec<(AdtId, usize)>), LocalId>,
+    /// The steps go from the variable down. When a field may have changed, its number is thrown
+    /// away, so nothing that was known before can be about it any more.
+    spots: Spots,
+    last_spot: LocalId,
     /// Do not see a child class as its parent right now.
     pub exact: bool,
 }
@@ -254,6 +262,7 @@ impl Cx {
             ends: false,
             pre: vec![],
             spots: HashMap::new(),
+            last_spot: LocalId::MAX,
             exact: false,
         }
     }
@@ -405,6 +414,9 @@ impl Cx {
                         Some(Decl::Iface(id)) => (self.p.ifaces[id].tparams.len(), Ty::Iface(id, a.clone())),
                         Some(Decl::Alias(i)) => (0, self.alias(i)),
                         _ => {
+                            if let ("Map.Entry" | "Entry", [_, _]) = (n.as_str(), &a[..]) {
+                                return Ty::Tuple(a);
+                            }
                             if let Some(own) = crate::java::type_name(n) {
                                 return self.ty(&ast::Type { kind: TypeKind::Named(own.into(), args.clone()), span: t.span });
                             }
@@ -418,8 +430,7 @@ impl Cx {
                                 "bool" => Some("Bool"),
                                 "str" | "string" => Some("String"),
                                 "Array" | "Vec" | "list" | "Collection" | "Iterable" => Some("List"),
-                                "TreeMap" | "Dictionary" | "dict" => Some("Map"),
-                                "TreeSet" => Some("Set"),
+                                "Dictionary" | "dict" => Some("Map"),
                                 _ => None,
                             };
                             let known = ["Int", "Float", "Bool", "Char", "String", "Unit", "List", "Map", "Set"];
@@ -2170,7 +2181,18 @@ impl Cx {
                         }
                         h
                     }
-                    None => self.expr(init, &Exp::Any),
+                    None => {
+                        let h = self.expr(init, &Exp::Any);
+                        // `var cur = head` after a check of `head`: `cur` may still become null later.
+                        let checked = *mutable && matches!(pat, Pat::Name(_)) && !matches!(init.kind, EK::NotNull(_));
+                        let place = matches!(&h.kind, HK::NotNull(b) if self.path(b).is_some_and(|k| self.loose(k.0, &k.1)));
+                        if checked && place {
+                            let (t, at) = (Ty::Nullable(Box::new(h.ty.clone())), h.span);
+                            hx(HK::Wrap(bx(h)), t, at)
+                        } else {
+                            h
+                        }
+                    }
                 };
                 let never = matches!(h.ty, Ty::Never);
                 match pat {
@@ -2226,6 +2248,7 @@ impl Cx {
                 }
                 let ctx = self.fc.loops.pop().unwrap();
                 self.fc.narrowed = before;
+                let no = if no.iter().any(|x| *x > LocalId::MAX / 2) { self.facts(&c).1 } else { no };
                 let forever = matches!(c.kind, HK::Bool(true)) && !ctx.has_break;
                 if !ctx.has_break {
                     self.fc.narrowed.extend(no);
@@ -2612,6 +2635,14 @@ impl Cx {
         }
     }
 
+    /// The class that the code is in.
+    fn fc_class(&self) -> String {
+        match self.fc.owner {
+            Owner::Adt(a) => self.p.adts[a].name.clone(),
+            _ => "this".into(),
+        }
+    }
+
     fn assign_to(&mut self, target: &ast::Expr, op: Option<BinOp>, value: &ast::Expr, span: Span, out: &mut Vec<HStmt>) {
         // `(a, b) = (b, a)`
         if let (EK::Tuple(ts), None) = (&target.kind, op) {
@@ -2620,7 +2651,18 @@ impl Cx {
                 if let [x, y] = &vs[..] {
                     if crate::java::same_place(a, y) && crate::java::same_place(b, x) {
                         let before = self.diags.len();
+                        // Afterwards each of them may be null again.
+                        self.no_narrow = true;
                         let h = self.expr(a, &Exp::Any);
+                        self.no_narrow = true;
+                        let other = self.expr(b, &Exp::Any);
+                        self.no_narrow = false;
+                        for x in [&h, &other] {
+                            self.changed(x);
+                            if let HK::Var { id, .. } = x.kind {
+                                self.fc.narrowed.remove(&id);
+                            }
+                        }
                         let ty = self.shallow(&h.ty);
                         if self.diags.len() > before {
                             return;
@@ -2762,6 +2804,7 @@ impl Cx {
                 let v = self.check(value, &ty);
                 let (b, at) = ((**b).clone(), v.span);
                 let v = hx(HK::Wrap(bx(v)), b.ty.clone(), at);
+                self.changed(&b);
                 out.push(HStmt::Assign { target: b, op: None, value: v, span });
                 return;
             }
@@ -2816,6 +2859,23 @@ impl Cx {
             out.push(HStmt::Expr(call));
             return;
         }
+        // `head = head.next`: what is left of the old `head` goes away, so its `next` can be taken out.
+        let mut taken = None;
+        if op.is_none() && matches!(t.kind, HK::Field(..)) && matches!(ty, Ty::Nullable(_)) && !self.p.copyable(&ty) && crate::java::within(value, target) {
+            let before = self.diags.len();
+            self.no_narrow = true;
+            let h = self.expr(value, &Exp::Any);
+            self.no_narrow = false;
+            if self.diags.len() > before {
+                return;
+            }
+            if matches!(self.shallow(&h.ty), Ty::Nullable(_)) {
+                let f = EK::Field { obj: Box::new(value.clone()), name: ast::Name { s: "take".into(), span: value.span }, safe: false };
+                let f = ast::Expr { kind: f, span: value.span };
+                taken = Some(ast::Expr { kind: EK::Call { callee: Box::new(f), targs: vec![], args: vec![] }, span: value.span });
+            }
+        }
+        let value = taken.as_ref().unwrap_or(value);
         let v = match op {
             None => self.check(value, &ty),
             Some(op) => {
@@ -2824,6 +2884,7 @@ impl Cx {
                 match done.kind {
                     HK::Bin(op, _, r) if !matches!(ty, Ty::Nullable(_)) => {
                         let r = self.coerce(*r, &ty);
+                        self.changed(&t);
                         out.push(HStmt::Assign { target: t, op: Some(op), value: r, span });
                         return;
                     }
@@ -2840,12 +2901,19 @@ impl Cx {
                     self.fc.narrowed.remove(&id);
                 }
             }
+        } else {
+            self.changed(&t);
+            if let (HK::Wrap(_), HK::Field(..)) = (&v.kind, &t.kind) {
+                let id = self.spot(&t);
+                self.fc.narrowed.extend(id);
+            }
         }
         out.push(HStmt::Assign { target: t, op: None, value: v, span });
     }
 
     /// Before a loop, drop null-checks on variables the loop reassigns.
     fn forget_assigned(&mut self, es: &[&ast::Expr]) {
+        self.forget_loose();
         let mut names = HashSet::new();
         for e in es {
             assigned(e, &self.splices, &mut names);
@@ -2879,6 +2947,7 @@ impl Cx {
     fn comp_loops(&mut self, loops: &[ast::CompLoop], body: &[(&ast::Expr, &Ty)], acc: LocalId, span: Span, out: &mut Vec<HStmt>) {
         let (l, rest) = loops.split_first().unwrap();
         self.for_loop(Mode::Read, &l.pat, None, &l.iter, span, out, |cx| {
+            cx.forget_loose();
             let c = l.cond.as_ref().map(|c| cx.check(c, &Ty::Bool));
             if let Some(c) = &c {
                 { let f = cx.facts(c).0; cx.fc.narrowed.extend(f); }
@@ -3241,21 +3310,21 @@ impl Cx {
                 }
                 let c = self.check(cond, &Ty::Bool);
                 let (yes, no) = self.facts(&c);
-                let before = self.fc.narrowed.clone();
+                let before = self.known_now();
                 let value = !matches!(exp, Exp::Discard);
                 let exp = if els.is_none() { &Exp::Discard } else { exp };
                 self.fc.narrowed.extend(yes);
                 let lone = els.is_none() && value && want.is_none();
                 let mut t = if lone { self.expr(then, &Exp::Any) } else { self.branch(then, exp) };
-                let after_then = std::mem::replace(&mut self.fc.narrowed, before);
+                let after_then = self.know(before);
                 self.fc.narrowed.extend(no);
                 let mut f = els.as_ref().map(|e| self.branch(e, exp));
                 let t_never = matches!(self.shallow(&t.ty), Ty::Never);
                 let f_never = f.as_ref().is_some_and(|f| matches!(self.shallow(&f.ty), Ty::Never));
                 if f_never {
-                    self.fc.narrowed = after_then;
+                    self.know(after_then);
                 } else if !t_never {
-                    self.fc.narrowed.retain(|x| after_then.contains(x));
+                    self.also(after_then);
                 }
                 let ty = match &mut f {
                     Some(f) => self.join(vec![&mut t, f], exp),
@@ -3360,7 +3429,7 @@ impl Cx {
                     list.push((self.labels, err, false));
                 }
                 let kind = if catches.last().unwrap().ty.is_some() { Catches::Named } else { Catches::All };
-                let before = self.fc.narrowed.clone();
+                let before = self.known_now();
                 self.fc.handlers.push(Handlers { kind, list });
                 self.fc.cover += 1;
                 let mut b = self.block(body, exp);
@@ -3372,26 +3441,33 @@ impl Cx {
                     let t = self.show(&list[i].1);
                     self.err(Diag::warning("needless-try", catches[i].var.span, format!("nothing in this `try` block can fail with {}", an(&t))));
                 }
-                let after = std::mem::replace(&mut self.fc.narrowed, before);
-                self.fc.narrowed.retain(|x| after.contains(x));
-                let start = self.fc.narrowed.clone();
+                // The body can stop anywhere, so a handler only knows what the body cannot change.
+                let mut done = (!matches!(self.shallow(&b.ty), Ty::Never)).then(|| self.known_now());
+                self.know(before);
+                let whole = ast::Expr { kind: EK::Block(body.clone()), span };
+                self.forget_assigned(&[&whole]);
+                let start = self.known_now();
                 let mut made = vec![];
                 for (c, (label, err, _)) in catches.iter().zip(list) {
                     if matches!(self.shallow(&err), Ty::Var(_)) {
                         self.unify(&err, &Ty::Unit);
                     }
-                    let last = std::mem::replace(&mut self.fc.narrowed, start.clone());
+                    self.know(start.clone());
                     let (var, handler) = self.scoped(|cx| {
                         let id = cx.local(&c.var.s, err.clone(), c.var.span, LocalKind::Let, Mode::Own, false);
                         // Ignoring the error's details is fine.
                         cx.p.locals[id].used = true;
                         (id, cx.block(&c.handler, exp))
                     });
-                    if !made.is_empty() {
-                        self.fc.narrowed.retain(|x| last.contains(x));
+                    if !matches!(self.shallow(&handler.ty), Ty::Never) {
+                        if let Some(d) = done.take() {
+                            self.also(d);
+                        }
+                        done = Some(self.known_now());
                     }
                     made.push(HCatch { label, err, var, handler });
                 }
+                self.know(done.unwrap_or(start));
                 let ty = self.join(std::iter::once(&mut b).chain(made.iter_mut().map(|c| &mut c.handler)).collect(), exp);
                 hx(HK::TryCatch { body: bx(b), catches: made }, ty, span)
             }
@@ -3681,6 +3757,7 @@ impl Cx {
             self.fc.ret = ret;
         }
         let want_ret = if l.open { Some(self.fc.ret.clone()) } else { want_ret };
+        self.forget_loose();
         let narrowed = self.fc.narrowed.clone();
         let h = self.scoped(|cx| {
             let (mut ids, mut tys) = (vec![], vec![]);
@@ -3727,6 +3804,7 @@ impl Cx {
         self.fc.in_lambda = in_lambda;
         (self.fc.whole, self.fc.ret) = was;
         self.fc.narrowed = narrowed;
+        self.forget_loose();
         h
     }
 
@@ -3798,7 +3876,7 @@ impl Cx {
                 let what = if explicit { "`throw` sends" } else { "`try` passes" };
                 if self.fc.name == "$init" {
                     let shown = shown.replace(" or ", ", ");
-                    self.err(Diag::error("unhandled-error", span, format!("{what} the error up, but this `init` does not declare `throws`")).help(format!("write `init throws {shown} {{ ... }}`, or handle it with `try {{ ... }} catch (e) {{ ... }}`")));
+                    self.err(Diag::error("unhandled-error", span, format!("{what} the error up, but making `{}` does not declare `throws`", self.fc_class())).help(format!("add `throws {shown}` to its constructor, as in `{}(...) throws {shown} {{ ... }}` or `init throws {shown} {{ ... }}`, or handle it with `try {{ ... }} catch (e) {{ ... }}`", self.fc_class())));
                     return None;
                 }
                 Diag::error("unhandled-error", span, format!("{what} the error up, but `{}` does not declare `throws`", self.fc.name))
@@ -4087,12 +4165,12 @@ impl Cx {
             HK::Field(..) if mode == Mode::Read => self.spot(&s),
             _ => None,
         };
-        let before = self.fc.narrowed.clone();
-        let mut after: Option<HashSet<LocalId>> = None;
+        let mut before = self.known_now();
+        let mut after: Option<Known> = None;
         let mut null_done = false;
         let mut out = vec![];
         for a in arms {
-            self.fc.narrowed = before.clone();
+            self.know(before.clone());
             if let (true, Some(id)) = (null_done, subject_var) {
                 self.fc.narrowed.insert(id);
             }
@@ -4106,6 +4184,13 @@ impl Cx {
                     }
                 }
                 let guard = a.guard.as_ref().map(|g| cx.check(g, &Ty::Bool));
+                if guard.as_ref().is_some_and(changes) {
+                    // Later cases come after it.
+                    let now = cx.known_now();
+                    cx.know(before.clone());
+                    cx.forget_loose();
+                    before = cx.know(now);
+                }
                 if let Some(g) = &guard {
                     { let f = cx.facts(g).0; cx.fc.narrowed.extend(f); }
                 }
@@ -4114,14 +4199,14 @@ impl Cx {
             });
             null_done |= arm.guard.is_none() && arm.pats.iter().any(|p| matches!(p, HPat::Null));
             if !matches!(self.shallow(&arm.body.ty), Ty::Never) {
-                match &mut after {
-                    None => after = Some(self.fc.narrowed.clone()),
-                    Some(s) => s.retain(|x| self.fc.narrowed.contains(x)),
+                if let Some(k) = after.take() {
+                    self.also(k);
                 }
+                after = Some(self.known_now());
             }
             out.push(arm);
         }
-        self.fc.narrowed = after.unwrap_or(before);
+        self.know(after.unwrap_or(before));
         self.exhaustive(&sty, &out, span);
         let ty = self.join(out.iter_mut().map(|a| &mut a.body).collect(), exp);
         hx(HK::When { mode, subject: bx(s), arms: out }, ty, span)
@@ -4175,11 +4260,17 @@ fn facts(&mut self, c: &HExpr) -> (Vec<LocalId>, Vec<LocalId>) {
         }
         HK::Bin(BinOp::And, a, b) => {
             let (mut x, _) = self.facts(a);
+            if changes(b) {
+                x.retain(|i| !self.is_loose(*i));
+            }
             x.extend(self.facts(b).0);
             (x, vec![])
         }
         HK::Bin(BinOp::Or, a, b) => {
             let (_, mut x) = self.facts(a);
+            if changes(b) {
+                x.retain(|i| !self.is_loose(*i));
+            }
             x.extend(self.facts(b).1);
             (vec![], x)
         }
@@ -4191,27 +4282,78 @@ fn facts(&mut self, c: &HExpr) -> (Vec<LocalId>, Vec<LocalId>) {
     }
 }
 
-/// The stand-in for a field that nothing can change between a check and its use.
-fn spot(&mut self, e: &HExpr) -> Option<LocalId> {
-    let (mut at, mut steps, mut fixed) = (e, vec![], true);
-    let root = loop {
+/// `a.b.c`: the variable, and the fields from there. Nothing for what is in a list or a map.
+fn path(&self, e: &HExpr) -> Option<(LocalId, Vec<(AdtId, usize)>)> {
+    let (mut at, mut steps) = (e, vec![]);
+    loop {
         match &at.kind {
             HK::Field(b, a, i) => {
-                fixed &= !self.p.adts[*a].variants[0].fields[*i].mutable;
                 steps.push((*a, *i));
                 at = b;
             }
             HK::NotNull(b) => at = b,
-            HK::Var { id, .. } => break *id,
+            HK::Var { id, .. } => {
+                steps.reverse();
+                return Some((*id, steps));
+            }
             _ => return None,
         }
-    };
-    let l = &self.p.locals[root];
-    if steps.is_empty() || (!fixed && (l.mutable || l.mode == Mode::Mut)) {
-        return None;
     }
-    let next = LocalId::MAX - self.spots.len();
-    Some(*self.spots.entry((root, steps)).or_insert(next))
+}
+
+/// The stand-in for a field.
+fn spot(&mut self, e: &HExpr) -> Option<LocalId> {
+    let key = self.path(e).filter(|k| !k.1.is_empty())?;
+    self.last_spot -= 1;
+    Some(*self.spots.entry(key).or_insert(self.last_spot))
+}
+
+/// Can this field get another value while its variable stays the same?
+fn loose(&self, root: LocalId, steps: &[(AdtId, usize)]) -> bool {
+    let l = &self.p.locals[root];
+    (l.mutable || l.mode == Mode::Mut) && steps.iter().any(|(a, i)| self.p.adts[*a].variants[0].fields[*i].mutable)
+}
+fn is_loose(&self, id: LocalId) -> bool {
+    self.spots.iter().any(|(k, x)| *x == id && self.loose(k.0, &k.1))
+}
+
+/// Something could have changed this place, so forget about the fields in it.
+pub fn changed(&mut self, e: &HExpr) {
+    let Some((root, at)) = self.path(e) else { return };
+    let whole = matches!(self.shallow(&e.ty), Ty::Nullable(_));
+    let hit = |k: &(LocalId, Vec<(AdtId, usize)>)| k.0 == root && k.1.starts_with(&at) && (whole || k.1.len() > at.len()) && self.loose(root, &k.1);
+    let gone: Vec<_> = self.spots.keys().filter(|k| hit(k)).cloned().collect();
+    self.spots.retain(|k, _| !gone.contains(k));
+}
+/// Forget about every field that can change, before code that may run later or more than once.
+fn forget_loose(&mut self) {
+    let gone: Vec<_> = self.spots.keys().filter(|k| self.loose(k.0, &k.1)).cloned().collect();
+    self.spots.retain(|k, _| !gone.contains(k));
+}
+
+fn known_now(&self) -> Known {
+    (self.fc.narrowed.clone(), self.spots.clone())
+}
+fn know(&mut self, k: Known) -> Known {
+    (std::mem::replace(&mut self.fc.narrowed, k.0), std::mem::replace(&mut self.spots, k.1))
+}
+/// Two ways come together: only what is known on both is still known.
+fn also(&mut self, other: Known) {
+    let (theirs, spots) = other;
+    let mut both: HashSet<LocalId> = self.fc.narrowed.intersection(&theirs).copied().collect();
+    let mine = std::mem::take(&mut self.spots);
+    for (k, a) in mine {
+        match spots.get(&k) {
+            Some(b) if *b == a => drop(self.spots.insert(k, a)),
+            Some(b) if self.fc.narrowed.contains(&a) && theirs.contains(b) => {
+                self.last_spot -= 1;
+                both.insert(self.last_spot);
+                self.spots.insert(k, self.last_spot);
+            }
+            _ => {}
+        }
+    }
+    self.fc.narrowed = both;
 }
 
 /// A field, which may be known not to be null here.
@@ -4228,7 +4370,19 @@ pub fn known(&mut self, h: HExpr) -> HExpr {
 pub fn unknown_fields(&mut self, root: LocalId) {
     let gone: Vec<LocalId> = self.spots.iter().filter(|(k, _)| k.0 == root).map(|x| *x.1).collect();
     self.fc.narrowed.retain(|x| !gone.contains(x));
+    self.spots.retain(|_, x| !gone.contains(x));
 }
+}
+
+/// Does working this out change an object?
+pub fn changes(e: &HExpr) -> bool {
+    let mut hit = match &e.kind {
+        HK::Call { args, .. } => args.iter().any(|a| matches!(a.mode, AMode::Mut | AMode::FullMut)),
+        HK::Block(ss, _) => ss.iter().any(|s| matches!(s, HStmt::Assign { .. })),
+        _ => false,
+    };
+    e.kids(&mut |k| hit = hit || changes(k));
+    hit
 }
 
 fn target_local(cx: &Cx, e: &ast::Expr) -> Option<LocalId> {

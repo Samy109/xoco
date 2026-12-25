@@ -185,6 +185,8 @@ impl Owner<'_> {
             HK::Field(b, a, i) => format!("{}.{}", self.text(b), self.p.adts[*a].variants[0].fields[*i].name),
             HK::TupleField(b, i) => format!("{}.{i}", self.text(b)),
             HK::Index(b, _) | HK::MapGet(b, _) => format!("{}[...]", self.text(b)),
+            // Known not to be null, without `!!` in the program
+            HK::NotNull(b) if b.span == e.span => self.text(b),
             HK::NotNull(b) => format!("{}!!", self.text(b)),
             _ => "value".into(),
         }

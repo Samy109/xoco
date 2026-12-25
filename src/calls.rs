@@ -85,6 +85,14 @@ impl Cx {
     }
 
     pub fn call(&mut self, callee: &ast::Expr, targs: &[ast::Type], args: &[ast::Arg], exp: &Exp, span: Span) -> HExpr {
+        if let EK::Field { name, safe: false, .. } = &callee.kind {
+            if ["comparing", "reversed", "thenCompar", "naturalOrder", "reverseOrder"].iter().any(|n| name.s.starts_with(n)) {
+                let whole = ast::Expr { kind: EK::Call { callee: Box::new(callee.clone()), targs: vec![], args: args.to_vec() }, span };
+                if let Some(l) = self.java_order(&whole) {
+                    return self.expr(&l, exp);
+                }
+            }
+        }
         match &callee.kind {
             // Inside `constructor(...) : this(...)`
             EK::Name(n) if n == "$new" => {
@@ -95,6 +103,11 @@ impl Cx {
             EK::Name(n) if n == "$main" => {
                 let Owner::Adt(a) = self.fc.owner else { unreachable!() };
                 self.construct(a, 0, targs, args, exp, span, true)
+            }
+            // The one that comes with Xoco, whatever the program calls its own functions
+            EK::Name(n) if n.starts_with("$std_") => {
+                let Some(Decl::Fn(f)) = self.decls.get(&(0, n[5..].to_string())).copied() else { unreachable!("{n}") };
+                self.call_fn(f, None, targs, args, span)
             }
             EK::Name(n) => {
                 if self.hole(n) {
@@ -199,7 +212,13 @@ impl Cx {
                             return self.call(&print, &[], &[crate::java::arg(text, Mode::Read)], exp, span);
                         }
                         // `new ArrayList<>()`
-                        if let Some(own) = crate::java::type_name(n).filter(|own| args.is_empty() || args.len() == 1 && ["List", "Set", "Map", "String"].contains(own)) {
+                        // `Queue<Integer> line = new LinkedList<>()`
+                        let line = n == "LinkedList" && matches!(exp, Exp::Is(t) if matches!(self.shallow(t), Ty::Adt(a, _) if self.p.adts[a].name == "Queue"));
+                        let own = if line { Some("Queue") } else { crate::java::type_name(n) };
+                        if let Some(Decl::Adt(a)) = own.and_then(|o| self.decl(o, callee.span)) {
+                            return self.construct(a, 0, targs, args, exp, span, false);
+                        }
+                        if let Some(own) = own.filter(|own| args.is_empty() || args.len() == 1 && ["List", "Set", "Map", "String"].contains(own)) {
                             if own == "String" && args.is_empty() {
                                 return self.expr(&ast::Expr { kind: EK::Str(String::new()), span }, exp);
                             }
@@ -429,6 +448,13 @@ impl Cx {
             _ => None,
         };
         let ex = |kind| ast::Expr { kind, span };
+        if let Some((n, ty)) = self.java_refer(of, &name.s, given.as_ref().map(|g| g.len())) {
+            let params = (0..n).map(|_| ty.clone().unwrap_or_else(|| self.fresh())).collect();
+            let print = matches!(name.s.as_str(), "println" | "print");
+            let f = ex(if print { EK::Name(name.s.clone()) } else { EK::Field { obj: Box::new(of.clone()), name: name.clone(), safe: false } });
+            let args = (0..n).map(|i| crate::java::arg(ex(EK::Name(format!("$r{i}"))), Mode::Read)).collect();
+            return self.refer_lambda(params, given, ex(EK::Call { callee: Box::new(f), targs: vec![], args }), span);
+        }
         let of_type = Self::joined(of).filter(|n| {
             let last = n.rsplit('.').next().unwrap();
             self.lookup(n).is_none() && (last.starts_with(|c: char| c.is_uppercase()) || crate::parser::SIMPLE.iter().any(|s| s.0 == last))
@@ -487,6 +513,14 @@ impl Cx {
             let f = own.into_iter().find(|m| base(&self.p.fns[*m].name) == name.s).or_else(|| self.ext(&name.s, &ty, span));
             let field = matches!(&ty, Ty::Adt(a, _) if !self.p.adts[*a].is_enum && self.p.adts[*a].variants[0].fields.iter().any(|f| f.name == name.s));
             let Some(f) = f.filter(|_| !field) else {
+                let java = if of_type.is_some() && !field { self.java_refer_member(&ty, &name.s, given.as_ref().map(|g| g.len())) } else { None };
+                if let Some(n) = java {
+                    params.push(ty);
+                    params.extend((0..n).map(|_| self.fresh()));
+                    let args = (1..=n).map(|i| crate::java::arg(arg(i), Mode::Read)).collect();
+                    let f = ex(EK::Field { obj: Box::new(arg(0)), name: name.clone(), safe: false });
+                    return self.refer_lambda(params, given, ex(EK::Call { callee: Box::new(f), targs: vec![], args }), span);
+                }
                 if !field {
                     let d = Diag::error("unknown-method", name.span, format!("`{}` has no function called `{}`", self.show(&ty), name.s));
                     return self.unknown_error(span, d);
@@ -1344,6 +1378,7 @@ impl Cx {
         });
         let ty = ret.subst(&tps, &tys);
         let ty = self.shallow(&ty);
+        hargs.iter().filter(|a| matches!(a.mode, AMode::Mut | AMode::FullMut)).for_each(|a| self.changed(&a.e));
         let call = hx(HK::Call { f: id, targs: tys, args: hargs, throws, direct: false }, ty.clone(), span);
         let Some((label, err, n)) = several else { return call };
         // Each of the errors goes its own way.
@@ -1390,7 +1425,8 @@ impl Cx {
                 self.unify(&t.subst(&tps, &tys), &e.ty.clone());
                 HArg { mode: amode(m, &t), e, needs_own: false }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        args.iter().filter(|a| matches!(a.mode, AMode::Mut | AMode::FullMut)).for_each(|a| self.changed(&a.e));
         hx(HK::Call { f: id, targs: tys, args, throws: None, direct: false }, ret, span)
     }
 
@@ -1701,7 +1737,7 @@ impl Cx {
                             return self.call_value(h, args, span);
                         }
                         // `Color.RED.name()`
-                        if self.p.adts[*a].is_enum && matches!(n, "name" | "ordinal") {
+                        if self.p.adts[*a].is_enum && matches!(n, "name" | "ordinal") || n == "size" && self.from_collections(*a) {
                             return h;
                         }
                         let d = Diag::error("not-callable", span, format!("`{n}` is a value, not a function")).help(format!("leave out the parentheses: `.{n}`"));
@@ -1772,6 +1808,9 @@ impl Cx {
             }
             _ => {}
         }
+        if let ("reduce", Ty::List(_), [_, _]) = (n, &ty, args) {
+            return self.method(recv, &ast::Name { s: "fold".into(), span: name.span }, targs, args, exp, span);
+        }
         if let Some((src, params, extra)) = template(n, &ty) {
             self.refer(name.span, Sym::Op(n.into()));
             if args.len() == 1 + extra as usize {
@@ -1782,7 +1821,7 @@ impl Cx {
             return self.unknown_error(span, d);
         }
         // `names.add(0, "Ada")` and `names.remove(0)` mean something else in Java.
-        let odd = matches!((n, &ty, args.len()), ("add", Ty::List(_), 2) | ("remove" | "sort", Ty::List(_), 1));
+        let odd = matches!((n, &ty, args.len()), ("add", Ty::List(_), 2) | ("remove" | "sort" | "sorted", Ty::List(_), 1));
         if odd {
             recv = match self.java_member(recv, &ty, name, args, exp, span) {
                 Ok(h) => return h,
@@ -1792,7 +1831,7 @@ impl Cx {
         if let Some(id) = self.ext(n, &ty, span) {
             return self.call_fn(id, Some(recv), targs, args, span);
         }
-        if let (Ty::Fn(..), "apply" | "accept" | "test" | "run" | "get") = (&ty, n) {
+        if let (Ty::Fn(..), "apply" | "accept" | "test" | "run" | "get" | "compare" | "applyAsInt" | "applyAsDouble") = (&ty, n) {
             return self.call_value(recv, args, span);
         }
         let recv = match self.java_member(recv, &ty, name, args, exp, span) {

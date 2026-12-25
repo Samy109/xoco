@@ -329,7 +329,12 @@ Both ways make the same program, so take the one you like. Most things also have
 | `Math.sqrt(x)`, `Integer.parseInt(text)` | `x.sqrt()`, `text.toInt()` |
 | `StringBuilder` | a `String` with `+=` |
 | `String.format("%.2f", x)` | `x.format(2)` |
-| `ArrayDeque`, `Stack`, `PriorityQueue`, `TreeMap`, `TreeSet` | `Queue`, `Stack`, `PriorityQueue`, `SortedMap`, `SortedSet` from `import collections` |
+| `ArrayDeque`, `Stack`, `PriorityQueue`, `TreeMap`, `TreeSet` | `Queue`, `Stack`, `PriorityQueue`, `SortedMap`, `SortedSet` from `import collections`; the Java names need no `import` |
+| `for (Map.Entry<String, Integer> e : ages.entrySet())` | `for ((name, age) in ages)` |
+| `map.merge(k, 1, Integer::sum)` | `map[k] = (map[k] ?: 0) + 1` |
+| `map.computeIfAbsent(k, x -> new ArrayList<>()).add(1)` | `map.getOrPut(k) { [] }.add(1)` |
+| `list.stream().mapToInt(Dog::getAge).sum()`, `.collect(Collectors.toList())` | `list.sumOf { it.age }`; a list has `map`, `filter` and the rest itself |
+| `dogs.sort(Comparator.comparing(Dog::getName))` | `dogs.sortBy { it.name }` |
 | `LocalDate`, `LocalDateTime` | `Date`, `DateTime` from `import time` |
 | `Optional<Dog>` | `Dog?` |
 | `synchronized`, `AtomicInteger` | `Shared` |
@@ -470,6 +475,7 @@ Ann 1
 ```
 
 `PriorityQueueBy({ a, b -> b - a })` takes its own order. Taking something from an empty one gives `null`.
+A `Queue` also works from the other end: `addFirst`, `pollLast` and `peekLast`.
 
 ## 7. Something might be missing
 
@@ -496,6 +502,7 @@ HI
 
 `value!!` means "I am sure it is there". If you are wrong, the program stops and shows the line.
 `name?.let { println(it) }` runs only when there is a value.
+A check like `if (head != null)` also works for a field of a class, until something could have changed it.
 
 ## 8. Make your own types
 

@@ -134,6 +134,24 @@ fn notes(toks: Vec<Token>) -> Res<(Vec<Token>, HashMap<usize, (String, Span)>)> 
             out.push(t);
             continue;
         };
+        // Notes to Java's compiler, about things that Xoco checks by itself
+        if ["FunctionalInterface", "SuppressWarnings", "SafeVarargs"].contains(&n.as_str()) {
+            if it.next_if(|t| t.tok == Tok::Sym("(")).is_some() {
+                let mut deep = 1;
+                while deep > 0 {
+                    match it.next().map(|t| t.tok) {
+                        Some(Tok::Sym("(")) => deep += 1,
+                        Some(Tok::Sym(")")) => deep -= 1,
+                        None | Some(Tok::Eof) => return Err(Diag::error("syntax", t.span, "a `)` is missing after this")),
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(next) = it.peek_mut() {
+                next.nl |= t.nl;
+            }
+            continue;
+        }
         if n != "Deprecated" {
             out.push(t);
             continue;
@@ -177,6 +195,11 @@ pub fn infix_names(toks: &[Token], out: &mut HashSet<String>) {
 fn java_import(rest: &[Token]) -> bool {
     let rest = if matches!(rest.first(), Some(t) if t.tok == Tok::Kw("static")) { &rest[1..] } else { rest };
     matches!(rest, [Token { tok: Tok::Ident(n), .. }, Token { tok: Tok::Sym("."), .. }, ..] if n == "java" || n == "javax")
+}
+
+/// Does the program say `import java.util...`?
+pub fn uses_java_util(toks: &[Token]) -> bool {
+    toks.windows(3).any(|w| matches!(&w[0].tok, Tok::Ident(n) if n == "java") && w[1].tok == Tok::Sym(".") && matches!(&w[2].tok, Tok::Ident(n) if n == "util"))
 }
 
 /// The paths of all `import`s.
