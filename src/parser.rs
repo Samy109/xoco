@@ -1081,7 +1081,7 @@ impl Parser {
                 }
             }
         } else if has_main {
-            let bad = script.iter().find(|s| !matches!(s.kind, SK::Let { mutable: false, .. })).unwrap();
+            let bad = script.iter().find(|s| !matches!(s.kind, SK::Let { mutable: false, pat: Pat::Name(_), .. })).unwrap_or(&script[0]);
             return Err(Diag::error("syntax", bad.span, "this statement is outside of any function")
                 .help("a file that has a `function main()` can only have declarations and `val` constants at the top level"));
         } else {
